@@ -17,6 +17,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.BuildConfig;
 import org.ftcbiobuzz.pedro.PedroNativeLibrary;
+import org.firstinspires.ftc.teamcode.pathing.ParkTiming;
 
 public class PedroConstants {
   public static MecanumConfig drivetrainConfig = new MecanumConfig(c -> {
@@ -72,10 +73,27 @@ public class PedroConstants {
   }
 
   public static Follower create(HardwareMap h, boolean allowBlaze) {
+    return create(h, allowBlaze, null);
+  }
+
+  public static Follower create(HardwareMap h, boolean allowBlaze, ParkTiming timing) {
     PedroNativeLibrary.setInstalledDirectory(h.appContext.getApplicationInfo().nativeLibraryDir);
-    PinpointLocalizer localizer = new PinpointLocalizer(h, localizerConfig);
+    PinpointLocalizer localizer = timing == null
+        ? new PinpointLocalizer(h, localizerConfig)
+        : new PinpointLocalizer(h, localizerConfig) {
+            @Override public void update() {
+              if (!timing.active()) {
+                super.update();
+                return;
+              }
+              long start = System.nanoTime();
+              super.update();
+              timing.pinpoint(System.nanoTime() - start);
+            }
+          };
     Mecanum drive = allowBlaze && BuildConfig.PEDRO_BLAZE
-        ? new BlazeMecanum(h, drivetrainConfig) : new Mecanum(h, drivetrainConfig);
+        ? new BlazeMecanum(h, drivetrainConfig, timing)
+        : timing == null ? new Mecanum(h, drivetrainConfig) : new TimedMecanum(h, drivetrainConfig, timing);
     return new Follower(localizer, drive, new Foresight(foresightConfig));
   }
 

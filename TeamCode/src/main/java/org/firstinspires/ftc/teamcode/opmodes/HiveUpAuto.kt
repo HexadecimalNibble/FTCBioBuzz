@@ -1,6 +1,8 @@
 package org.firstinspires.ftc.teamcode.opmodes
 
 import com.pedropathing.api.Paths
+import org.firstinspires.ftc.teamcode.BuildConfig
+import org.firstinspires.ftc.teamcode.pathing.ParkTiming
 import org.firstinspires.ftc.teamcode.pathing.RustPaths
 import com.pedropathing.api.PoseFactory
 import com.pedropathing.follower.Follower
@@ -25,8 +27,10 @@ import org.firstinspires.ftc.teamcode.withTimeout
 
 class HiveUpAuto(
   val follower: Follower,
-  allianceColor: AllianceColor,
+  private val allianceColor: AllianceColor,
   val robot: BiobuzzRobot,
+  private val useRustProjection: Boolean,
+  private val parkTiming: ParkTiming,
 ) : AutoProgram {
 
   private val poseFactory: PoseFactory = if (allianceColor == AllianceColor.Blue) {
@@ -44,9 +48,8 @@ class HiveUpAuto(
     start, gardenEndCoord
   ).linear(start, gardenEndCoord)
 
-  fun park(): Path = RustPaths.curve(gardenEndCoord, parkControl, park).heading(
-      Interpolator.tangent
-    )
+  fun park(): Path = RustPaths.curve(useRustProjection, parkTiming.projectionRecorder(),
+    gardenEndCoord, parkControl, park).heading(Interpolator.tangent)
 
   init {
     // Set starting pose
@@ -55,6 +58,11 @@ class HiveUpAuto(
   }
 
   override fun createAuto(): Command {
+    val parkPath = park()
+    val requested = if (useRustProjection) "rust" else "java"
+    val actual = if (RustPaths.usesRust(parkPath)) "rust" else "java"
+    val io = if (BuildConfig.PEDRO_BLAZE) "blaze" else "sdk"
+    val configuration = "requested=$requested projection=$actual io=$io alliance=$allianceColor"
     return race(
       sequential(
       instant {
@@ -71,13 +79,19 @@ class HiveUpAuto(
           waitMs(500.0),
         ),
         robot.autoIntake().withTimeout(2000.0.milliseconds),
-      ), follow(follower, park()),
+      ),
+      instant { parkTiming.begin(parkPath.endPose(), configuration) },
+      follow(follower, parkPath),
 
       instant {
+        parkTiming.finish(follower.pose(), true)
         stopFollower()
+        parkTiming.report()
         println("Autonomous drivetrain stopped")
       }), infinite {
+      val start = parkTiming.beginUpdate()
       follower.update()
+      parkTiming.endUpdate(start)
       RobotData.pose = follower.pose()
     })
   }

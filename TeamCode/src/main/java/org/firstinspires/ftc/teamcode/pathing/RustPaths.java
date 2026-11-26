@@ -7,6 +7,7 @@ import com.pedropathing.paths.Path;
 import com.pedropathing.paths.curves.bezier.BezierCurve;
 
 import java.nio.ByteBuffer;
+import java.util.function.LongConsumer;
 import org.ftcbiobuzz.pedro.PedroNativeLibrary;
 
 /** Uses Pedro's curve as the public API and Rust for repeated nearest-point queries. */
@@ -17,18 +18,30 @@ public final class RustPaths {
     private RustPaths() {}
 
     public static Path curve(Pose... points) {
-        if (points.length > 32) return Paths.curve(points);
+        return curve(true, null, points);
+    }
+
+    public static Path curve(boolean useRust, LongConsumer timing, Pose... points) {
+        if (!useRust || points.length > 32) return javaCurve(timing, points);
         try {
             PedroNativeLibrary.load();
-            NativeBezier curve = new NativeBezier(points);
+            NativeBezier curve = new NativeBezier(timing, points);
             // Resolve the projection JNI symbol during INIT as well as the setup symbol.
             PedroNativeLibrary.project(curve.projection, points[0].x(), points[0].y(), 0);
             reportEnabled();
             return Paths.path(curve);
         } catch (LinkageError | IllegalStateException failure) {
             reportFallback(failure);
-            return Paths.curve(points);
+            return javaCurve(timing, points);
         }
+    }
+
+    public static boolean usesRust(Path path) {
+        return path.curve instanceof NativeBezier;
+    }
+
+    private static Path javaCurve(LongConsumer timing, Pose[] points) {
+        return timing == null ? Paths.curve(points) : Paths.path(new TimedBezier(timing, points));
     }
 
     private static synchronized void reportEnabled() {
@@ -45,11 +58,33 @@ public final class RustPaths {
         }
     }
 
-    private static final class NativeBezier extends BezierCurve {
+    private static class TimedBezier extends BezierCurve {
+        private final LongConsumer timing;
+
+        TimedBezier(LongConsumer timing, Pose[] points) {
+            super(points);
+            this.timing = timing;
+        }
+
+        @Override
+        public final double closestParameter(Vector2D position, double guess) {
+            if (timing == null) return projectPoint(position, guess);
+            long start = System.nanoTime();
+            double result = projectPoint(position, guess);
+            timing.accept(System.nanoTime() - start);
+            return result;
+        }
+
+        double projectPoint(Vector2D position, double guess) {
+            return super.closestParameter(position, guess);
+        }
+    }
+
+    private static final class NativeBezier extends TimedBezier {
         private final ByteBuffer projection;
 
-        NativeBezier(Pose[] points) {
-            super(points);
+        NativeBezier(LongConsumer timing, Pose[] points) {
+            super(timing, points);
             double[] xy = new double[points.length * 2];
             for (int i = 0; i < points.length; i++) {
                 xy[i * 2] = points[i].x();
@@ -62,7 +97,7 @@ public final class RustPaths {
         }
 
         @Override
-        public double closestParameter(Vector2D position, double guess) {
+        double projectPoint(Vector2D position, double guess) {
             return PedroNativeLibrary.project(projection, position.x(), position.y(), guess);
         }
     }

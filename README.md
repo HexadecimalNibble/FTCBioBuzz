@@ -1724,3 +1724,35 @@ Validate the loader, wheel direction, and same-process Auto-to-Teleop
 transition on a Control Hub before field use. Desktop verification is
 available through `cargo test --manifest-path native/Cargo.toml --locked` and
 `reference/regenerate.ps1 -ProjectionSmoke` with a checkout of Pedro 3.0.2.
+
+### Measure HiveUp on the Control Hub
+
+Start this log capture on the PC before installing either APK. Leave it running
+across the trials, then press Ctrl+C to finish.
+
+```powershell
+rtk proxy adb logcat -T 1 -v threadtime -s 'PedroParkTiming:I' '*:S' |
+  Tee-Object -FilePath .\build\pedro-park-timing.log
+```
+
+1. On **Biobuzz Auto**, pick the same alliance and starting location for every
+   run. When the autonomous list is visible, press **D-pad left** for Java
+   projection or **D-pad right** for Rust, then select **HiveUp** with **Cross**.
+2. For projection comparison, alternate Java and Rust on the same APK for five
+   completed runs each. For I/O comparison, select Rust on both APKs and
+   alternate SDK and Blaze using the same field setup for five runs each.
+   Keep battery charge and mechanism operation comparable.
+3. Measure the stopped robot's physical distance and heading from the intended
+   park target. The logged endpoint errors come from Pinpoint.
+4. Match log lines by run ID. Compare completed runs with the expected
+   `projection` and `io` labels. `requested=rust projection=java` means the
+   loader used the Java fallback. Record the fallback separately.
+
+The summary reports p50, p95 and p99 in microseconds for individual
+`projection` calls, complete `follower_update` calls, intervals between update
+starts (`follower_period`), the SDK-backed Pinpoint update including pose
+conversion (`pinpoint_update`), and drivetrain command submission
+(`drive_submission`). These timings overlap. Submission measures the host
+call, including drive math and dispatch. For Blaze, the log does not measure
+when the command reaches the hub. Only the HiveUp park segment contributes
+samples. Check the dropped count before comparing percentiles.

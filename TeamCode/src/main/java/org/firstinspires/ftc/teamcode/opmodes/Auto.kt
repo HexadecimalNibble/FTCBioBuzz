@@ -7,6 +7,7 @@ import dev.nextftc.robot.opmode.NextAutonomous
 import dev.nextftc.robot.opmode.NextOpMode
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.RobotData
+import org.firstinspires.ftc.teamcode.pathing.ParkTiming
 import org.firstinspires.ftc.teamcode.pedro.PedroConstants
 import org.firstinspires.ftc.teamcode.robot.BiobuzzRobot
 
@@ -18,7 +19,9 @@ enum class RobotAuto {
 @NextAutonomous("Biobuzz Auto", preselectTeleop = "Biobuzz Teleop")
 class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode {
   var selectedAutoIndex = 0
-  val follower = PedroConstants.create(hardwareMap, true)
+  private val parkTiming = ParkTiming()
+  private var useRustProjection = true
+  val follower = PedroConstants.create(hardwareMap, true, parkTiming)
 
   lateinit var auto: AutoProgram
   var autoCreated: Boolean = false
@@ -42,7 +45,11 @@ class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode
     if (RobotData.allianceColor == null) {
       setAllianceColor(gamepad1, telemetry)
     } else if (RobotData.auto == null) {
+      if (gamepad1.dpadLeftWasPressed()) useRustProjection = false
+      if (gamepad1.dpadRightWasPressed()) useRustProjection = true
       telemetry.addLine("<big><b>Select an auto</b></big>")
+      telemetry.addData("HiveUp projection (D-pad left Java, right Rust)",
+        if (useRustProjection) "Rust" else "Java")
       for (auto in RobotAuto.entries) {
         telemetry.addLine("[${if (auto.ordinal == selectedAutoIndex) "x" else ""}] ${auto.name}")
       }
@@ -57,7 +64,7 @@ class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode
     } else if (!autoCreated) {
       auto = when (RobotData.auto) {
         RobotAuto.HiveUp -> {
-          HiveUpAuto(follower, RobotData.allianceColor!!, robot)
+          HiveUpAuto(follower, RobotData.allianceColor!!, robot, useRustProjection, parkTiming)
         }
 
         else -> {
@@ -87,7 +94,12 @@ class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode
   }
 
   override fun end() {
-    PedroConstants.endBlaze(follower)
+    parkTiming.finish(follower.pose(), false)
+    try {
+      PedroConstants.endBlaze(follower)
+    } finally {
+      parkTiming.report()
+    }
   }
 
   override fun start() {

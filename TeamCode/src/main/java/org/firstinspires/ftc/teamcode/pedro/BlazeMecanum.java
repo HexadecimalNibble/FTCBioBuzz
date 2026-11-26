@@ -1,7 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedro;
 
 import com.pedropathing.drivetrain.DrivePowers;
-import com.pedropathing.revhub.drivetrains.Mecanum;
+import org.firstinspires.ftc.teamcode.pathing.ParkTiming;
 import com.pedropathing.revhub.drivetrains.MecanumConfig;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
@@ -12,14 +12,14 @@ import dev.anygeneric.blazeftc.BlazeDummyPlug;
 import dev.anygeneric.blazeftc.BlazeFTC;
 
 /** Uses the same Pedro wheel math and hardware configuration with Blaze drive writes while active. */
-final class BlazeMecanum extends Mecanum {
+final class BlazeMecanum extends TimedMecanum {
     private final HardwareMap hardwareMap;
     private final AcceleratedMotor[] motors;
     private final double[] sent = new double[4];
     private boolean active;
 
-    BlazeMecanum(HardwareMap hardwareMap, MecanumConfig config) {
-        super(hardwareMap, config);
+    BlazeMecanum(HardwareMap hardwareMap, MecanumConfig config, ParkTiming timing) {
+        super(hardwareMap, config, timing);
         this.hardwareMap = hardwareMap;
         String[] names = {config.frontLeftName.get(), config.frontRightName.get(),
                 config.backLeftName.get(), config.backRightName.get()};

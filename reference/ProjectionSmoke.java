@@ -24,6 +24,16 @@ public final class ProjectionSmoke {
         if (rustCurve.getClass() == javaCurve.getClass()) {
             throw new AssertionError("Expected the Rust-backed curve from the installed directory");
         }
+        long[] counts = new long[2];
+        Curve timedJava = RustPaths.curve(false, elapsed -> counts[0]++, points).curve;
+        Curve timedRust = RustPaths.curve(true, elapsed -> counts[1]++, points).curve;
+        Vector2D testPoint = Vector2D.cartesian(16, 43);
+        double reference = javaCurve.closestParameter(testPoint, 0.5);
+        if (!(Math.abs(timedJava.closestParameter(testPoint, 0.5) - reference) < 1e-9)
+                || !(Math.abs(timedRust.closestParameter(testPoint, 0.5) - reference) < 1e-9)
+                || counts[0] != 1 || counts[1] != 1) {
+            throw new AssertionError("Expected one timing sample from each projection backend");
+        }
         int checked = 0;
         for (double x = 0; x <= 50; x += 2.5) {
             for (double y = 0; y <= 110; y += 2.5) {

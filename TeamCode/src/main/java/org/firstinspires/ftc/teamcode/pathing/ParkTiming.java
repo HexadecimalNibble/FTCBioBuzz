@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.pathing;
 
 import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.util.RobotLog;
+import org.firstinspires.ftc.robotcore.external.Telemetry;
 
 import java.util.Arrays;
 import java.util.Locale;
@@ -82,6 +83,20 @@ public final class ParkTiming {
         for (Samples samples : new Samples[]{projection, update, period, pinpoint, motor}) {
             RobotLog.ii(TAG, "%s", samples.summary(started));
         }
+    }
+
+    public void display(Telemetry telemetry) {
+        if (endpoint == null) return;
+        telemetry.addData("Configuration", configuration);
+        telemetry.addData("Result", completed ? "Park completed" : "Park interrupted or timed out");
+        telemetry.addData("Park (s)", "%.2f", elapsed / 1e9);
+        telemetry.addData("Odometry endpoint error (in)", "%.2f",
+                Math.hypot(endpoint.x() - target.x(), endpoint.y() - target.y()));
+        telemetry.addData("p95 projection (us)", projection.size == 0 ? "n/a" : projection.quantile(95));
+        telemetry.addData("p95 follower update (us)", update.size == 0 ? "n/a" : update.quantile(95));
+        telemetry.addData("p95 loop period (us)", period.size == 0 ? "n/a" : period.quantile(95));
+        telemetry.addData("p95 Pinpoint update (us)", pinpoint.size == 0 ? "n/a" : pinpoint.quantile(95));
+        telemetry.addData("p95 drive submission (us)", motor.size == 0 ? "n/a" : motor.quantile(95));
     }
 
     private static final class Samples {

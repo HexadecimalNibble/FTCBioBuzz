@@ -1,10 +1,7 @@
 package org.firstinspires.ftc.teamcode.opmodes
 
 import com.pedropathing.api.Paths
-import org.firstinspires.ftc.teamcode.BuildConfig
 import org.firstinspires.ftc.teamcode.pathing.ParkTiming
-import org.firstinspires.ftc.teamcode.pathing.RustPaths
-import com.pedropathing.api.PoseFactory
 import com.pedropathing.follower.Follower
 import com.pedropathing.ivy.Command
 import com.pedropathing.ivy.commands.Commands.infinite
@@ -15,7 +12,6 @@ import com.pedropathing.ivy.groups.Groups.race
 import com.pedropathing.ivy.groups.Groups.sequential
 import com.pedropathing.ivy.pedro.PedroCommands.follow
 import com.pedropathing.paths.Path
-import com.pedropathing.paths.interpolator.Interpolator
 import dev.nextftc.units.degrees
 import dev.nextftc.units.milliseconds
 import dev.nextftc.units.rpm
@@ -33,23 +29,15 @@ class HiveUpAuto(
   private val parkTiming: ParkTiming,
 ) : AutoProgram {
 
-  private val poseFactory: PoseFactory = if (allianceColor == AllianceColor.Blue) {
-    PoseFactory.degrees().mirrorAroundPoint(70.75, 70.75)
-  } else {
-    PoseFactory.degrees()
-  }
-
-  private val start = poseFactory.of(32.0, BioBuzzConstants.robotWidth / 2, 180.0)
-  private val gardenEndCoord = poseFactory.of(10.0, BioBuzzConstants.robotWidth / 2, 180.0)
-  private val parkControl = poseFactory.of(35.0, 50.0, 0.0)
-  private val park = poseFactory.of(13.0, 96.0, 0.0)
+  private val parkRoute = HiveUpPark(allianceColor)
+  private val start = parkRoute.poses.of(32.0, BioBuzzConstants.robotWidth / 2, 180.0)
+  private val gardenEndCoord = parkRoute.start
 
   fun driveToGarden(): Path = Paths.line(
     start, gardenEndCoord
   ).linear(start, gardenEndCoord)
 
-  fun park(): Path = RustPaths.curve(useRustProjection, parkTiming.projectionRecorder(),
-    gardenEndCoord, parkControl, park).heading(Interpolator.tangent)
+  fun park(): Path = parkRoute.path(useRustProjection, parkTiming)
 
   init {
     // Set starting pose
@@ -59,10 +47,7 @@ class HiveUpAuto(
 
   override fun createAuto(): Command {
     val parkPath = park()
-    val requested = if (useRustProjection) "rust" else "java"
-    val actual = if (RustPaths.usesRust(parkPath)) "rust" else "java"
-    val io = if (BuildConfig.PEDRO_BLAZE) "blaze" else "sdk"
-    val configuration = "requested=$requested projection=$actual io=$io alliance=$allianceColor"
+    val configuration = parkRoute.configuration(parkPath, useRustProjection, "hiveup")
     return race(
       sequential(
       instant {

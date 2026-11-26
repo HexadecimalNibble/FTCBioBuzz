@@ -1727,7 +1727,17 @@ available through `cargo test --manifest-path native/Cargo.toml --locked` and
 
 ### Measure HiveUp on the Control Hub
 
-Start this log capture on the PC before installing either APK. Leave it running
+Select **Pedro Park Benchmark** in the Driver Station autonomous list under
+**Tuning**. During INIT, use D-pad **left/right** for Java/Rust and **up/down**
+for Blue/Red. Place the robot at the pose shown on screen, clear the full park
+route, then press START. This runs only the HiveUp park curve. The robot stops
+on completion, Driver Station STOP, or an eight-second timeout. Once the run
+ends, the Driver Station shows the summary until STOP. Use this OpMode for
+quick isolated comparisons and the full HiveUp routine for timings with
+the rest of autonomous active. Keep `scenario=park_only` and `scenario=hiveup`
+results in separate groups.
+
+Start this optional log capture on the PC before installing either APK. Leave it running
 across the trials, then press Ctrl+C to finish.
 
 ```powershell

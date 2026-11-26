@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.pathing;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import org.ftcbiobuzz.pedro.PedroNativeLibrary;
 
 /** One Rust follower session. Angles are radians, distances are inches. */
 public final class NativeFollower implements AutoCloseable {
@@ -12,7 +13,7 @@ public final class NativeFollower implements AutoCloseable {
 
     static {
         PedroNativeLibrary.load();
-        if (nativeVersion() != 2) throw new LinkageError("Unexpected Pedro JNI version");
+        if (PedroNativeLibrary.nativeVersion() != 2) throw new LinkageError("Unexpected Pedro JNI version");
     }
 
     private static final int OUTPUT = 6 * Double.BYTES;
@@ -25,24 +26,24 @@ public final class NativeFollower implements AutoCloseable {
     }
 
     public NativeFollower(double powerLimit, ForesightTuning tuning) {
-        handle = nativeCreate(powerLimit, tuning.encode());
+        handle = PedroNativeLibrary.nativeCreate(powerLimit, tuning.encode());
         if (handle == 0) throw new IllegalArgumentException("Invalid follower tuning or power limit");
     }
 
     public synchronized void follow(PathBuilder path) {
-        check(nativeFollow(requireHandle(), path.encode()));
+        check(PedroNativeLibrary.nativeFollow(requireHandle(), path.encode()));
     }
 
     public synchronized void stop() {
-        check(nativeCommand(requireHandle(), 0, 0, 0, 0, 0));
+        check(PedroNativeLibrary.nativeCommand(requireHandle(), 0, 0, 0, 0, 0));
     }
 
     public synchronized void hold(double x, double y, double heading, boolean scaled) {
-        check(nativeCommand(requireHandle(), 1, x, y, heading, scaled ? 1 : 0));
+        check(PedroNativeLibrary.nativeCommand(requireHandle(), 1, x, y, heading, scaled ? 1 : 0));
     }
 
     public synchronized void manual(double forward, double left, double turn) {
-        check(nativeCommand(requireHandle(), 2, forward, left, turn, 0));
+        check(PedroNativeLibrary.nativeCommand(requireHandle(), 2, forward, left, turn, 0));
     }
 
     /** Writes the result into a reusable loop-owned output object. */
@@ -50,7 +51,7 @@ public final class NativeFollower implements AutoCloseable {
                                   double omega, Output output) {
         io.putDouble(0, x).putDouble(8, y).putDouble(16, heading);
         io.putDouble(24, vx).putDouble(32, vy).putDouble(40, omega);
-        output.action = nativeTick(requireHandle(), io);
+        output.action = PedroNativeLibrary.nativeTick(requireHandle(), io);
         check(output.action);
         for (int i = 0; i < 4; i++) output.wheels[i] = result(i);
         output.mode = (int) result(4);
@@ -85,16 +86,8 @@ public final class NativeFollower implements AutoCloseable {
     @Override
     public synchronized void close() {
         if (handle != 0) {
-            nativeClose(handle);
+            PedroNativeLibrary.nativeClose(handle);
             handle = 0;
         }
     }
-
-    private static native int nativeVersion();
-    private static native long nativeCreate(double powerLimit, double[] tuning);
-    private static native void nativeClose(long handle);
-    private static native int nativeFollow(long handle, double[] path);
-    private static native int nativeCommand(long handle, int command, double a, double b,
-                                            double c, int scaled);
-    private static native int nativeTick(long handle, ByteBuffer io);
 }

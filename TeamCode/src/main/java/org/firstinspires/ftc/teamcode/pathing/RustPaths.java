@@ -7,6 +7,7 @@ import com.pedropathing.paths.Path;
 import com.pedropathing.paths.curves.bezier.BezierCurve;
 
 import java.nio.ByteBuffer;
+import org.ftcbiobuzz.pedro.PedroNativeLibrary;
 
 /** Uses Pedro's curve as the public API and Rust for repeated nearest-point queries. */
 public final class RustPaths {
@@ -21,7 +22,7 @@ public final class RustPaths {
             PedroNativeLibrary.load();
             NativeBezier curve = new NativeBezier(points);
             // Resolve the projection JNI symbol during INIT as well as the setup symbol.
-            project(curve.projection, points[0].x(), points[0].y(), 0);
+            PedroNativeLibrary.project(curve.projection, points[0].x(), points[0].y(), 0);
             reportEnabled();
             return Paths.path(curve);
         } catch (LinkageError | IllegalStateException failure) {
@@ -55,17 +56,14 @@ public final class RustPaths {
                 xy[i * 2 + 1] = points[i].y();
             }
             projection = ByteBuffer.allocateDirect((points.length + 11) * 2 * Double.BYTES);
-            if (!prepareProjection(xy, projection)) {
+            if (!PedroNativeLibrary.prepareProjection(xy, projection)) {
                 throw new IllegalStateException("Could not prepare Rust Bézier projection");
             }
         }
 
         @Override
         public double closestParameter(Vector2D position, double guess) {
-            return project(projection, position.x(), position.y(), guess);
+            return PedroNativeLibrary.project(projection, position.x(), position.y(), guess);
         }
     }
-
-    private static native boolean prepareProjection(double[] points, ByteBuffer projection);
-    private static native double project(ByteBuffer projection, double x, double y, double guess);
 }

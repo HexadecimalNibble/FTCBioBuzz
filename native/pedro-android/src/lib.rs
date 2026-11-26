@@ -40,7 +40,7 @@ fn with_session<T>(id: i64, action: impl FnOnce(&mut Session) -> Option<T>) -> O
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_firstinspires_ftc_teamcode_pathing_NativeFollower_nativeVersion(
+pub extern "system" fn Java_org_ftcbiobuzz_pedro_PedroNativeLibrary_nativeVersion(
     _: JNIEnv,
     _: JClass,
 ) -> jint {
@@ -48,7 +48,7 @@ pub extern "system" fn Java_org_firstinspires_ftc_teamcode_pathing_NativeFollowe
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_firstinspires_ftc_teamcode_pathing_NativeFollower_nativeCreate(
+pub extern "system" fn Java_org_ftcbiobuzz_pedro_PedroNativeLibrary_nativeCreate(
     env: JNIEnv,
     _: JClass,
     power_limit: jdouble,
@@ -83,7 +83,7 @@ pub extern "system" fn Java_org_firstinspires_ftc_teamcode_pathing_NativeFollowe
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_firstinspires_ftc_teamcode_pathing_NativeFollower_nativeClose(
+pub extern "system" fn Java_org_ftcbiobuzz_pedro_PedroNativeLibrary_nativeClose(
     _: JNIEnv,
     _: JClass,
     id: jlong,
@@ -94,7 +94,7 @@ pub extern "system" fn Java_org_firstinspires_ftc_teamcode_pathing_NativeFollowe
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_firstinspires_ftc_teamcode_pathing_NativeFollower_nativeFollow(
+pub extern "system" fn Java_org_ftcbiobuzz_pedro_PedroNativeLibrary_nativeFollow(
     env: JNIEnv,
     _: JClass,
     id: jlong,
@@ -121,7 +121,7 @@ pub extern "system" fn Java_org_firstinspires_ftc_teamcode_pathing_NativeFollowe
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_firstinspires_ftc_teamcode_pathing_NativeFollower_nativeCommand(
+pub extern "system" fn Java_org_ftcbiobuzz_pedro_PedroNativeLibrary_nativeCommand(
     _: JNIEnv,
     _: JClass,
     id: jlong,
@@ -153,7 +153,7 @@ pub extern "system" fn Java_org_firstinspires_ftc_teamcode_pathing_NativeFollowe
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_firstinspires_ftc_teamcode_pathing_NativeFollower_nativeTick(
+pub extern "system" fn Java_org_ftcbiobuzz_pedro_PedroNativeLibrary_nativeTick(
     env: JNIEnv,
     _: JClass,
     id: jlong,
@@ -217,7 +217,7 @@ pub extern "system" fn Java_org_firstinspires_ftc_teamcode_pathing_NativeFollowe
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_firstinspires_ftc_teamcode_pathing_RustPaths_prepareProjection(
+pub extern "system" fn Java_org_ftcbiobuzz_pedro_PedroNativeLibrary_prepareProjection(
     env: JNIEnv,
     _: JClass,
     points: JDoubleArray,
@@ -264,7 +264,7 @@ pub extern "system" fn Java_org_firstinspires_ftc_teamcode_pathing_RustPaths_pre
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_firstinspires_ftc_teamcode_pathing_RustPaths_project(
+pub extern "system" fn Java_org_ftcbiobuzz_pedro_PedroNativeLibrary_project(
     env: JNIEnv,
     _: JClass,
     projection: JByteBuffer,

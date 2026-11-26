@@ -40,7 +40,7 @@ if ($ProjectionSmoke) {
     rtk cargo build --manifest-path $manifest --locked -p pedro-android
     if ($LASTEXITCODE) { throw "Host native build failed" }
     $bridge = Join-Path $root 'TeamCode/src/main/java/org/firstinspires/ftc/teamcode/pathing/RustPaths.java'
-    & $javac -cp $classes -d $classes $bridge (Join-Path (Split-Path $bridge) 'PedroNativeLibrary.java') (Join-Path $PSScriptRoot 'ProjectionSmoke.java')
+    & $javac -cp $classes -d $classes $bridge (Join-Path $root 'TeamCode/src/main/java/org/ftcbiobuzz/pedro/PedroNativeLibrary.java') (Join-Path $PSScriptRoot 'ProjectionSmoke.java')
     if ($LASTEXITCODE) { throw "Projection smoke compilation failed" }
     $libs = (Resolve-Path (Join-Path $root 'native/target/debug')).Path
     & $java -cp $classes ProjectionSmoke $libs

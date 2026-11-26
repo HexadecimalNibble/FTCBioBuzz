@@ -16,7 +16,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.BuildConfig;
-import org.firstinspires.ftc.teamcode.pathing.PedroNativeLibrary;
+import org.ftcbiobuzz.pedro.PedroNativeLibrary;
 
 public class PedroConstants {
   public static MecanumConfig drivetrainConfig = new MecanumConfig(c -> {

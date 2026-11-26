@@ -22,7 +22,7 @@ import org.firstinspires.ftc.teamcode.robot.HivePosition
 class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode {
   lateinit var driverController: NewCommandGamepad
   lateinit var shooterController: NewCommandGamepad
-  val follower = PedroConstants.create(hardwareMap)
+  val follower = PedroConstants.create(hardwareMap, true)
 
   private var manualTurretWasActive = false
 
@@ -54,7 +54,12 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
     checkAndSetAllianceColor()
   }
 
+  override fun end() {
+    PedroConstants.endBlaze(follower)
+  }
+
   override fun start() {
+    PedroConstants.startBlaze(follower)
     robot.intake.retractFlowerIntake()
 
     // Reset telemetry display format

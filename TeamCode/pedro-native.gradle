@@ -1,0 +1,29 @@
+def rustRoot = rootProject.layout.projectDirectory.dir('native')
+def rustNdk = providers.gradleProperty('pedroNdkVersion').orElse('27.3.13750724')
+def enableBlaze = providers.gradleProperty('pedroBlaze').map { it.toBoolean() }.getOrElse(false)
+
+android.buildFeatures.buildConfig = true
+android.defaultConfig.buildConfigField 'boolean', 'PEDRO_BLAZE', enableBlaze.toString()
+
+def registerNative = { String taskName, String outputName, String work, List<String> cargoArgs ->
+    def output = layout.buildDirectory.dir("generated/${outputName}/jniLibs")
+    android.sourceSets.main.jniLibs.srcDir(output.get().asFile)
+    def build = tasks.register(taskName, Exec) {
+        workingDir rustRoot.dir(work).asFile
+        inputs.files(fileTree(rustRoot.asFile) {
+            include '**/Cargo.toml', '**/Cargo.lock', '**/rust-toolchain.toml', '**/src/**/*.rs'
+            exclude '**/target/**'
+        })
+        inputs.property('ndkVersion', rustNdk)
+        outputs.dir(output)
+        environment 'ANDROID_NDK_HOME', new File(android.sdkDirectory, "ndk/${rustNdk.get()}").absolutePath
+        commandLine(['cargo', 'ndk', '-t', 'armeabi-v7a', '-t', 'arm64-v8a',
+            '--platform', '24', '-o', output.get().asFile.absolutePath, 'build', '--release', '--locked'] + cargoArgs)
+    }
+    tasks.named('preBuild').configure { dependsOn(build) }
+}
+
+registerNative('buildPedroAndroid', 'pedro', '.', ['-p', 'pedro-android'])
+if (enableBlaze) {
+    registerNative('buildPedroBlaze', 'pedro-blaze', 'pedro-blaze', [])
+}

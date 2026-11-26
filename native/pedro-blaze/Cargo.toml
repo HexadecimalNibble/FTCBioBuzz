@@ -1,0 +1,19 @@
+[workspace]
+
+[package]
+name = "pedro-blaze"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "blaze_ftc_quickstart"
+crate-type = ["cdylib"]
+
+[dependencies]
+blaze_ftc = { git = "https://github.com/owenpmckenna/blaze_ftc", rev = "42d8dcf472503321f25aec967a55992512c152a2" }
+jni = "0.21.1"
+pedro-core = { path = "../pedro-core" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

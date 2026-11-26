@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.opmodes
 
 import com.pedropathing.api.Paths
+import org.firstinspires.ftc.teamcode.pathing.RustPaths
 import com.pedropathing.api.PoseFactory
 import com.pedropathing.follower.Follower
 import com.pedropathing.ivy.Command
@@ -43,7 +44,7 @@ class HiveUpAuto(
     start, gardenEndCoord
   ).linear(start, gardenEndCoord)
 
-  fun park(): Path = Paths.curve(gardenEndCoord, parkControl, park).heading(
+  fun park(): Path = RustPaths.curve(gardenEndCoord, parkControl, park).heading(
       Interpolator.tangent
     )
 

@@ -45,3 +45,4 @@ dependencies {
   // Kotlin reflection
   implementation(libs.kotlin.reflect)
 }
+apply(from = "pedro-native.gradle")

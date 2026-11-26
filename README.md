@@ -1697,3 +1697,30 @@ Changes include:
  * The API for the Legacy Module and Core Device Interface Module have been updated.
    - Support for encoders with the Legacy Module is now working.
  * The hardware loop has been updated for better performance.
+
+## Rust Pedro and BlazeFTC
+
+The existing Auto and Teleop remain registered under their original names.
+HiveUp's park curve uses Rust-backed nearest-point projection. The Java
+Pedro follower, tuned piecewise controllers, Pinpoint configuration and Ivy
+command scheduling still own the autonomous behavior.
+
+Install cargo-ndk 4.1.2, NDK 27.3.13750724, and the Rust
+`armv7-linux-androideabi` and `aarch64-linux-android` targets. Gradle builds
+both ARM libraries. Use `-PpedroNdkVersion=...` for a different compatible NDK.
+
+```powershell
+.\gradlew.bat :TeamCode:assembleDebug
+.\gradlew.bat :TeamCode:assembleDebug -PpedroBlaze=true
+```
+
+The second build also packages the custom Blaze quickstart library. Auto and
+Teleop start it in mode 0 and use Blaze writes for LFMotor, RFMotor, LBMotor
+and RBMotor. The existing Pinpoint localizer and mechanism hardware access
+continue through the SDK. The tuning and utility OpModes use the standard SDK
+drivetrain. Driver Station STOP requests zero power before closing Blaze.
+
+Validate the loader, wheel direction, and same-process Auto-to-Teleop
+transition on a Control Hub before field use. Desktop verification is
+available through `cargo test --manifest-path native/Cargo.toml --locked` and
+`reference/regenerate.ps1 -ProjectionSmoke` with a checkout of Pedro 3.0.2.

@@ -15,6 +15,7 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.teamcode.BuildConfig;
 
 public class PedroConstants {
   public static MecanumConfig drivetrainConfig = new MecanumConfig(c -> {
@@ -66,6 +67,25 @@ public class PedroConstants {
   );
 
   public static Follower create(HardwareMap h) {
-    return new Follower(new PinpointLocalizer(h, localizerConfig), new Mecanum(h, drivetrainConfig), new Foresight(foresightConfig));
+    return create(h, false);
+  }
+
+  public static Follower create(HardwareMap h, boolean allowBlaze) {
+    PinpointLocalizer localizer = new PinpointLocalizer(h, localizerConfig);
+    Mecanum drive = allowBlaze && BuildConfig.PEDRO_BLAZE
+        ? new BlazeMecanum(h, drivetrainConfig) : new Mecanum(h, drivetrainConfig);
+    return new Follower(localizer, drive, new Foresight(foresightConfig));
+  }
+
+  public static void startBlaze(Follower follower) {
+    if (follower.drivetrain instanceof BlazeMecanum) {
+      ((BlazeMecanum) follower.drivetrain).startBlaze();
+    }
+  }
+
+  public static void endBlaze(Follower follower) {
+    if (follower.drivetrain instanceof BlazeMecanum) {
+      ((BlazeMecanum) follower.drivetrain).endBlaze();
+    }
   }
 }

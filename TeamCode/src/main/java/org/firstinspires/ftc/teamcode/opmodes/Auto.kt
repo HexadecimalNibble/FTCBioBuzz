@@ -18,7 +18,7 @@ enum class RobotAuto {
 @NextAutonomous("Biobuzz Auto", preselectTeleop = "Biobuzz Teleop")
 class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode {
   var selectedAutoIndex = 0
-  val follower = PedroConstants.create(hardwareMap)
+  val follower = PedroConstants.create(hardwareMap, true)
 
   lateinit var auto: AutoProgram
   var autoCreated: Boolean = false
@@ -86,6 +86,10 @@ class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode
     checkAndSetAllianceInfo()
   }
 
+  override fun end() {
+    PedroConstants.endBlaze(follower)
+  }
+
   override fun start() {
     // Reset telemetry display format
     telemetry.setDisplayFormat(Telemetry.DisplayFormat.CLASSIC)
@@ -94,6 +98,7 @@ class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode
       "Autonomous was not initialized. Select an alliance and auto first."
     }
 
+    PedroConstants.startBlaze(follower)
     Scheduler.schedule(autoCommand)
 
     println("Command scheduled: ${Scheduler.isScheduled(autoCommand)}")

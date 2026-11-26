@@ -16,6 +16,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.BuildConfig;
+import org.firstinspires.ftc.teamcode.pathing.PedroNativeLibrary;
 
 public class PedroConstants {
   public static MecanumConfig drivetrainConfig = new MecanumConfig(c -> {
@@ -71,6 +72,7 @@ public class PedroConstants {
   }
 
   public static Follower create(HardwareMap h, boolean allowBlaze) {
+    PedroNativeLibrary.setInstalledDirectory(h.appContext.getApplicationInfo().nativeLibraryDir);
     PinpointLocalizer localizer = new PinpointLocalizer(h, localizerConfig);
     Mecanum drive = allowBlaze && BuildConfig.PEDRO_BLAZE
         ? new BlazeMecanum(h, drivetrainConfig) : new Mecanum(h, drivetrainConfig);

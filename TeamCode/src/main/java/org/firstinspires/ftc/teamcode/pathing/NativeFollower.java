@@ -11,7 +11,7 @@ public final class NativeFollower implements AutoCloseable {
     public static final int FOLLOW = 1;
 
     static {
-        System.loadLibrary("pedro_android");
+        PedroNativeLibrary.load();
         if (nativeVersion() != 2) throw new LinkageError("Unexpected Pedro JNI version");
     }
 

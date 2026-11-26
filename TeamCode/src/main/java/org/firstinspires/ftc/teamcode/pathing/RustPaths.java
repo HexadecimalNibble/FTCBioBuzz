@@ -10,15 +10,38 @@ import java.nio.ByteBuffer;
 
 /** Uses Pedro's curve as the public API and Rust for repeated nearest-point queries. */
 public final class RustPaths {
-    static {
-        System.loadLibrary("pedro_android");
-    }
+    private static boolean reportedEnabled;
+    private static boolean reportedFallback;
 
     private RustPaths() {}
 
     public static Path curve(Pose... points) {
         if (points.length > 32) return Paths.curve(points);
-        return Paths.path(new NativeBezier(points));
+        try {
+            PedroNativeLibrary.load();
+            NativeBezier curve = new NativeBezier(points);
+            // Resolve the projection JNI symbol during INIT as well as the setup symbol.
+            project(curve.projection, points[0].x(), points[0].y(), 0);
+            reportEnabled();
+            return Paths.path(curve);
+        } catch (LinkageError | IllegalStateException failure) {
+            reportFallback(failure);
+            return Paths.curve(points);
+        }
+    }
+
+    private static synchronized void reportEnabled() {
+        if (!reportedEnabled) {
+            System.out.println("Pedro Rust projection enabled");
+            reportedEnabled = true;
+        }
+    }
+
+    private static synchronized void reportFallback(Throwable failure) {
+        if (!reportedFallback) {
+            System.err.println("Pedro Rust unavailable, using Java projection: " + failure);
+            reportedFallback = true;
+        }
     }
 
     private static final class NativeBezier extends BezierCurve {
@@ -33,7 +56,7 @@ public final class RustPaths {
             }
             projection = ByteBuffer.allocateDirect((points.length + 11) * 2 * Double.BYTES);
             if (!prepareProjection(xy, projection)) {
-                throw new IllegalArgumentException("Could not prepare Rust Bézier projection");
+                throw new IllegalStateException("Could not prepare Rust Bézier projection");
             }
         }
 

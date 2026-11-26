@@ -12,7 +12,7 @@ if ($LASTEXITCODE) { throw "Host native build failed" }
 
 $classes = Join-Path $native 'target/jni-smoke'
 New-Item -ItemType Directory -Force $classes | Out-Null
-& $javac -d $classes (Join-Path $javaSource 'NativeFollower.java') (Join-Path $javaSource 'PathBuilder.java') (Join-Path $javaSource 'ForesightTuning.java') (Join-Path $PSScriptRoot 'NativeSmoke.java')
+& $javac -d $classes (Join-Path $javaSource 'PedroNativeLibrary.java') (Join-Path $javaSource 'NativeFollower.java') (Join-Path $javaSource 'PathBuilder.java') (Join-Path $javaSource 'ForesightTuning.java') (Join-Path $PSScriptRoot 'NativeSmoke.java')
 if ($LASTEXITCODE) { throw "Java smoke compilation failed" }
 
 & $java "-Djava.library.path=$(Join-Path $native 'target/debug')" -cp $classes NativeSmoke

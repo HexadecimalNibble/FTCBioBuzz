@@ -2,13 +2,25 @@ import com.pedropathing.api.Paths;
 import com.pedropathing.math.Pose;
 import com.pedropathing.math.Vector2D;
 import com.pedropathing.paths.curves.Curve;
+import org.firstinspires.ftc.teamcode.pathing.PedroNativeLibrary;
 import org.firstinspires.ftc.teamcode.pathing.RustPaths;
 
 public final class ProjectionSmoke {
     public static void main(String[] args) {
         Pose[] points = {new Pose(10, 8), new Pose(35, 50), new Pose(13, 96)};
         Curve javaCurve = Paths.curve(points).curve;
+        PedroNativeLibrary.setInstalledDirectory(args[0]);
         Curve rustCurve = RustPaths.curve(points).curve;
+        if (args.length > 1) {
+            if (rustCurve.getClass() != javaCurve.getClass()) {
+                throw new AssertionError("Missing native library should select Java projection");
+            }
+            System.out.println("Missing-library fallback passed");
+            return;
+        }
+        if (rustCurve.getClass() == javaCurve.getClass()) {
+            throw new AssertionError("Expected the Rust-backed curve from the installed directory");
+        }
         int checked = 0;
         for (double x = 0; x <= 50; x += 2.5) {
             for (double y = 0; y <= 110; y += 2.5) {

@@ -25,6 +25,17 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
   val follower = PedroConstants.create(hardwareMap, true)
 
   private var manualTurretWasActive = false
+  private var timingWindow = 0L
+  private var previousDrive = 0L
+  private var driveUpdates = 0
+  private var longestPeriod = 0L
+  private var longestSubmission = 0L
+  private var nextTelemetry = 0L
+  private var lastShooterUpdates = 0L
+  private var driveRate = 0.0
+  private var shooterRate = 0.0
+  private var lastLongestPeriod = 0L
+  private var lastLongestSubmission = 0L
 
   init {
     // Set telemetry display format to HTML for cooler setup menu
@@ -206,6 +217,29 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
   }
 
   override fun periodic() {
+    // Drive first so telemetry and turret work do not delay the current input.
+    val submittedAt = System.nanoTime()
+    if (timingWindow == 0L) {
+      timingWindow = submittedAt
+      lastShooterUpdates = robot.shooter.shooterPidUpdates
+    }
+    if (previousDrive != 0L) longestPeriod = maxOf(longestPeriod, submittedAt - previousDrive)
+    previousDrive = submittedAt
+    var heading = follower.pose().heading()
+    if (RobotData.allianceColor == AllianceColor.Blue) {
+      heading = (heading + Math.PI) % (Math.PI * 2)
+    }
+    val powers = ManualDrive.fieldCentric(
+      -gamepad1.left_stick_y.toDouble(), // Forward
+      -gamepad1.left_stick_x.toDouble(), // Strafe
+      (gamepad1.left_trigger -gamepad1.right_trigger).toDouble(), // Turn
+      heading
+    )
+    follower.manual(powers)
+    follower.update()
+    longestSubmission = maxOf(longestSubmission, System.nanoTime() - submittedAt)
+    driveUpdates++
+
     // Manual turret control
     val rightTrigger = shooterController.rightTrigger.value.coerceIn(0.0, 1.0)
     val leftTrigger = shooterController.leftTrigger.value.coerceIn(0.0, 1.0)
@@ -237,20 +271,26 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
 
     manualTurretWasActive = manualTurretActive
 
-    // Driving
-    var heading = follower.pose().heading()
-    if (RobotData.allianceColor == AllianceColor.Blue) {
-      heading = (heading + Math.PI) % (Math.PI * 2)
+    val now = System.nanoTime()
+    if (now < nextTelemetry) return
+    nextTelemetry = now + 100_000_000L
+    val window = now - timingWindow
+    if (window >= 1_000_000_000L) {
+      driveRate = driveUpdates * 1e9 / window
+      val shooterUpdates = robot.shooter.shooterPidUpdates
+      shooterRate = (shooterUpdates - lastShooterUpdates) * 1e9 / window
+      lastShooterUpdates = shooterUpdates
+      lastLongestPeriod = longestPeriod
+      lastLongestSubmission = longestSubmission
+      timingWindow = now
+      driveUpdates = 0
+      longestPeriod = 0L
+      longestSubmission = 0L
     }
-    val powers = ManualDrive.fieldCentric(
-      -gamepad1.left_stick_y.toDouble(), // Forward
-      -gamepad1.left_stick_x.toDouble(), // Strafe
-      (gamepad1.left_trigger -gamepad1.right_trigger).toDouble(), // Turn
-      heading
-    )
-    follower.manual(powers)
-    follower.update()
-
+    telemetry.addData("Drive rate (Hz)", "%.1f", driveRate)
+    telemetry.addData("Shooter PID rate (Hz)", "%.1f", shooterRate)
+    telemetry.addData("Longest drive period (ms)", "%.2f", lastLongestPeriod / 1e6)
+    telemetry.addData("Longest input-to-submit (ms)", "%.2f", lastLongestSubmission / 1e6)
     telemetry.addData("Robot X", follower.pose().x())
     telemetry.addData("Robot Y", follower.pose().y())
     telemetry.addData("Robot Heading", Math.toDegrees(follower.pose().heading()))

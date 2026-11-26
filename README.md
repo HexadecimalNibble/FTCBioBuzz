@@ -1766,3 +1766,18 @@ conversion (`pinpoint_update`), and drivetrain command submission
 call, including drive math and dispatch. For Blaze, the log does not measure
 when the command reaches the hub. Only the HiveUp park segment contributes
 samples. Check the dropped count before comparing percentiles.
+
+### Check driver and shooter loop rates
+
+Use the Blaze APK and open **Biobuzz Teleop**. The Driver Station shows
+**Drive rate (Hz)**, **Shooter PID rate (Hz)**, and the longest drive period
+and input-to-submit time from the latest one-second window. The shooter rate
+counts controller updates while the flywheel is enabled. It does not establish
+a fresh encoder sample rate. Input-to-submit starts at the Teleop update and
+ends when the drivetrain command is submitted. The radio and hub response
+are outside that interval.
+
+Check forward, strafe, turn and neutral at low power with the robot on blocks.
+Verify Driver Station STOP and restart Teleop without rebooting. Then observe
+the loop rates with the flywheel and the rest of the normal Teleop load active.
+Use consistent hardware, battery state and driver inputs when comparing runs.

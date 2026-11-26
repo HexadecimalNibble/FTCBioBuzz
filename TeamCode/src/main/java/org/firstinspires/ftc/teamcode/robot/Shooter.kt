@@ -158,6 +158,8 @@ class Shooter : Mechanism {
 
   private var turretPIDOn = false
   private var shooterPIDOn = false
+  var shooterPidUpdates = 0L
+    private set
 
   private var blockerEngagedPos = 0.24
   private var blockerRetractedPos = 0.43
@@ -528,7 +530,6 @@ class Shooter : Mechanism {
 
     // region Turret PID
     if (turretPIDOn && !turretZeroPending) {
-      println("Target turret angle: $targetTurretAngle")
       turretPID.coefficients.kP = turretP
       turretPID.coefficients.kD = turretD
 
@@ -566,6 +567,7 @@ class Shooter : Mechanism {
       val shooterPower = (shooterMotorPID.calculate(error = velocityError) + motorFF).coerceIn(-1.0, 1.0)
 
       shooterMotor1.throttle = shooterPower
+      shooterPidUpdates++
 //      shooterMotor2.throttle = shooterPower
     }
     // endregion

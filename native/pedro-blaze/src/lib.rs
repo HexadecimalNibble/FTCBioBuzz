@@ -212,7 +212,50 @@ fn run_auto(
     Robot::new(hub, expansion, gamepads, telemetry, setup).init();
 }
 
+static DRIVE_HUBS: Mutex<[Option<&'static LynxHub>; 2]> = Mutex::new([None, None]);
+
+fn drive_hub(address: jint) -> Option<&'static LynxHub> {
+    let address = u8::try_from(address).ok()?;
+    DRIVE_HUBS
+        .lock()
+        .ok()?
+        .iter()
+        .flatten()
+        .copied()
+        .find(|hub| hub.module.module_addr == address)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_ftcbiobuzz_pedro_BlazeControl_hasModule(
+    _: JNIEnv,
+    _: JClass,
+    address: jint,
+) -> jni::sys::jboolean {
+    u8::from(drive_hub(address).is_some())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_ftcbiobuzz_pedro_BlazeControl_writeDrive(
+    _: JNIEnv,
+    _: JClass,
+    address: jint,
+    p0: jdouble,
+    p1: jdouble,
+    p2: jdouble,
+    p3: jdouble,
+) -> jni::sys::jboolean {
+    u8::from(
+        catch_unwind(|| drive_hub(address)?.send_motor_commands([p0, p1, p2, p3]))
+            .ok()
+            .flatten()
+            .is_some(),
+    )
+}
+
 fn initialize_java_callbacks(robot: &mut Robot) {
+    if let Ok(mut hubs) = DRIVE_HUBS.lock() {
+        *hubs = [Some(robot.hub_0), robot.hub_1];
+    }
     let mut orders = Vec::new();
     JNICrossPinpointHandler::put_on_robot(robot, &mut orders);
     JNICrossOctoQuadHandler::put_on_robot(robot, &mut orders);

@@ -14,6 +14,8 @@ import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.AllianceColor
 import org.firstinspires.ftc.teamcode.BioBuzzConstants
 import org.firstinspires.ftc.teamcode.RobotData
+import org.firstinspires.ftc.teamcode.BuildConfig
+import org.firstinspires.ftc.teamcode.pedro.FastTeleop
 import org.firstinspires.ftc.teamcode.pedro.PedroConstants
 import org.firstinspires.ftc.teamcode.robot.BiobuzzRobot
 import org.firstinspires.ftc.teamcode.robot.HivePosition
@@ -22,7 +24,13 @@ import org.firstinspires.ftc.teamcode.robot.HivePosition
 class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode {
   lateinit var driverController: NewCommandGamepad
   lateinit var shooterController: NewCommandGamepad
-  val follower = PedroConstants.create(hardwareMap, true)
+  val follower = PedroConstants.create(hardwareMap, true, null, BuildConfig.PEDRO_FAST_TELEOP)
+  private var fastTeleop: FastTeleop? = null
+  private var lastPoseSamples = 0L
+  private var poseRate = 0.0
+  private var lastGamepadTimestamp = 0L
+  private var gamepadUpdates = 0
+  private var gamepadRate = 0.0
 
   private var manualTurretWasActive = false
   private var timingWindow = 0L
@@ -66,11 +74,36 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
   }
 
   override fun end() {
-    PedroConstants.endBlaze(follower)
+    try {
+      fastTeleop?.close()
+    } finally {
+      try {
+        if (fastTeleop != null) {
+          robot.shooter.nativeTeleop = null
+          robot.shooter.stopShooter()
+        }
+      } finally {
+        PedroConstants.endBlaze(follower)
+      }
+    }
   }
 
   override fun start() {
-    PedroConstants.startBlaze(follower)
+    if (BuildConfig.PEDRO_FAST_TELEOP) {
+      fastTeleop = FastTeleop.prepare(hardwareMap, follower)
+    }
+    try {
+      PedroConstants.startBlaze(follower)
+      fastTeleop?.refresh()
+      robot.shooter.nativeTeleop = fastTeleop?.takeIf { it.hasNativeShooter() }
+    } catch (failure: Throwable) {
+      try {
+        fastTeleop?.close()
+      } finally {
+        PedroConstants.endBlaze(follower)
+      }
+      throw failure
+    }
     robot.intake.retractFlowerIntake()
 
     // Reset telemetry display format
@@ -219,9 +252,18 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
   override fun periodic() {
     // Drive first so telemetry and turret work do not delay the current input.
     val submittedAt = System.nanoTime()
+    val inputTimestamp = gamepad1.timestamp
+    if (inputTimestamp != 0L && inputTimestamp != lastGamepadTimestamp) {
+      gamepadUpdates++
+      lastGamepadTimestamp = inputTimestamp
+    }
+    val fast = fastTeleop
+    fast?.refresh()
+    val fastShooter = robot.shooter.nativeTeleop
     if (timingWindow == 0L) {
       timingWindow = submittedAt
-      lastShooterUpdates = robot.shooter.shooterPidUpdates
+      lastShooterUpdates = fastShooter?.shooterSamples() ?: robot.shooter.shooterPidUpdates
+      lastPoseSamples = fast?.poseSamples() ?: 0L
     }
     if (previousDrive != 0L) longestPeriod = maxOf(longestPeriod, submittedAt - previousDrive)
     previousDrive = submittedAt
@@ -235,7 +277,8 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
       (gamepad1.left_trigger -gamepad1.right_trigger).toDouble(), // Turn
       heading
     )
-    follower.manual(powers)
+    if (fast != null && !fast.poseIsFresh()) follower.manual(0.0, 0.0, 0.0)
+    else follower.manual(powers)
     follower.update()
     longestSubmission = maxOf(longestSubmission, System.nanoTime() - submittedAt)
     driveUpdates++
@@ -277,7 +320,14 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
     val window = now - timingWindow
     if (window >= 1_000_000_000L) {
       driveRate = driveUpdates * 1e9 / window
-      val shooterUpdates = robot.shooter.shooterPidUpdates
+      gamepadRate = gamepadUpdates * 1e9 / window
+      gamepadUpdates = 0
+      val shooterUpdates = fastShooter?.shooterSamples() ?: robot.shooter.shooterPidUpdates
+      if (fast != null) {
+        val samples = fast.poseSamples()
+        poseRate = (samples - lastPoseSamples) * 1e9 / window
+        lastPoseSamples = samples
+      }
       shooterRate = (shooterUpdates - lastShooterUpdates) * 1e9 / window
       lastShooterUpdates = shooterUpdates
       lastLongestPeriod = longestPeriod
@@ -288,13 +338,19 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
       longestSubmission = 0L
     }
     telemetry.addData("Drive rate (Hz)", "%.1f", driveRate)
+    telemetry.addData("Observed gamepad updates (Hz)", "%.1f", gamepadRate)
+    if (fast != null) {
+      telemetry.addData("Native Pinpoint samples (Hz)", "%.1f", poseRate)
+      telemetry.addData("Pinpoint status", if (fast.poseIsFresh()) "fresh" else "waiting/stale")
+    }
+    telemetry.addData("Shooter PID backend", if (fastShooter != null) "Native bulk read" else "SDK loop")
     telemetry.addData("Shooter PID rate (Hz)", "%.1f", shooterRate)
     telemetry.addData("Longest drive period (ms)", "%.2f", lastLongestPeriod / 1e6)
     telemetry.addData("Longest input-to-submit (ms)", "%.2f", lastLongestSubmission / 1e6)
     telemetry.addData("Robot X", follower.pose().x())
     telemetry.addData("Robot Y", follower.pose().y())
     telemetry.addData("Robot Heading", Math.toDegrees(follower.pose().heading()))
-    telemetry.addData("Shooter power: ", robot.shooter.shooterMotor1.throttle)
-    telemetry.addData("Shooter rpm: ", robot.shooter.shooterMotor1.encoderVelocity.into(RotationsPerMinute))
+    telemetry.addData("Shooter power: ", fastShooter?.shooterPower() ?: robot.shooter.shooterMotor1.throttle)
+    telemetry.addData("Shooter rpm: ", fastShooter?.shooterRpm() ?: robot.shooter.shooterMotor1.encoderVelocity.into(RotationsPerMinute))
   }
 }

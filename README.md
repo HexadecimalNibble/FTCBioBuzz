@@ -1781,3 +1781,31 @@ Check forward, strafe, turn and neutral at low power with the robot on blocks.
 Verify Driver Station STOP and restart Teleop without rebooting. Then observe
 the loop rates with the flywheel and the rest of the normal Teleop load active.
 Use consistent hardware, battery state and driver inputs when comparing runs.
+
+### Fast Teleop on Blaze
+
+Build the fast profile with:
+
+```powershell
+rtk proxy .\gradlew.bat :TeamCode:assembleDebug -PpedroBlaze=true -PpedroFastTeleop=true
+```
+
+Fast Teleop configures Pinpoint through the SDK during INIT. After START,
+Blaze owns the I2C polling and publishes pose snapshots. Driver updates
+consume the latest available snapshot without a synchronous Pinpoint read.
+A pose older than 100 ms causes the drivetrain to receive zero power.
+Teleop pose resets rebase the native snapshot in software.
+
+The flywheel uses native PD and feedforward on bulk encoder responses on a
+directly connected hub in RUN_WITHOUT_ENCODER. A one-millisecond scheduler
+can request reads with at most two outstanding. The controller runs once for
+each accepted response and stops driving if feedback or the Java setpoint
+lease expires. Other hub or motor modes use the Java shooter loop and are
+identified on the Driver Station.
+
+During **Biobuzz Teleop**, compare Drive rate, Observed gamepad updates,
+Native Pinpoint samples, and Shooter PID rate. Enable the flywheel to measure
+its rate. Native Pinpoint samples counts valid replies, and the native shooter
+rate counts accepted encoder responses. The scheduler interval alone cannot
+establish their real rates. Use the same driver inputs and mechanism load
+to compare runs. Verify STOP and same-process OpMode restart on hardware.

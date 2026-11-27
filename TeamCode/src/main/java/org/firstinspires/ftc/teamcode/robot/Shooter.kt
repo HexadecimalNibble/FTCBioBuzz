@@ -18,6 +18,7 @@ import dev.nextftc.units.measuretypes.AngularVelocity
 import dev.nextftc.units.radians
 import dev.nextftc.units.rpm
 import dev.nextftc.units.volts
+import org.firstinspires.ftc.teamcode.pedro.FastTeleop
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -158,6 +159,7 @@ class Shooter : Mechanism {
 
   private var turretPIDOn = false
   private var shooterPIDOn = false
+  var nativeTeleop: FastTeleop? = null
   var shooterPidUpdates = 0L
     private set
 
@@ -289,7 +291,9 @@ class Shooter : Mechanism {
   // region Shooter
   fun stopShooter() {
     shooterPIDOn = false
-    shooterMotor1.throttle = 0.0
+    val fast = nativeTeleop
+    if (fast != null) fast.shooterTarget(0.0, 0.0, 0.0, 0.0)
+    else shooterMotor1.throttle = 0.0
 //    shooterMotor2.throttle = 0.0
   }
 
@@ -549,7 +553,10 @@ class Shooter : Mechanism {
     }
     // endregion
     // region Shooter Motor PID
-    if (shooterPIDOn) {
+    val fast = nativeTeleop
+    if (shooterPIDOn && fast != null) {
+      fast.shooterTarget(targetShooterVelocity.baseUnitMagnitude, shooterP, shooterD, shooterkV)
+    } else if (shooterPIDOn) {
       shooterMotorPID.coefficients.kP = shooterP
       shooterMotorPID.coefficients.kD = shooterD
       shooterMotorFeedforward.coefficients.kV = shooterkV

@@ -4,6 +4,8 @@ def enableBlaze = providers.gradleProperty('pedroBlaze').map { it.toBoolean() }.
 
 android.buildFeatures.buildConfig = true
 android.defaultConfig.buildConfigField 'boolean', 'PEDRO_BLAZE', enableBlaze.toString()
+def fastTeleop = enableBlaze && providers.gradleProperty('pedroFastTeleop').map { it.toBoolean() }.getOrElse(false)
+android.defaultConfig.buildConfigField 'boolean', 'PEDRO_FAST_TELEOP', fastTeleop.toString()
 
 def registerNative = { String taskName, String outputName, String work, List<String> cargoArgs ->
     def output = layout.buildDirectory.dir("generated/${outputName}/jniLibs")

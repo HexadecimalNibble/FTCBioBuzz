@@ -1,7 +1,7 @@
 use blaze_ftc::{
     JNI_OnLoad_handler,
     control::{
-        hardware::{Direction, LynxHub},
+        hardware::{Direction, LynxHub, UnderlyingHw},
         java_closure_system::{
             JNICrossBulkReadHandler, JNICrossOctoQuadHandler, JNICrossPinpointHandler,
         },
@@ -245,18 +245,35 @@ pub extern "system" fn Java_org_ftcbiobuzz_pedro_BlazeControl_writeDrive(
     p3: jdouble,
 ) -> jni::sys::jboolean {
     u8::from(
-        catch_unwind(|| drive_hub(address)?.send_motor_commands([p0, p1, p2, p3]))
-            .ok()
-            .flatten()
-            .is_some(),
+        catch_unwind(|| {
+            let hub = drive_hub(address)?;
+            let powers = [p0, p1, p2, p3];
+            if matches!(&hub.sdk_proxy, UnderlyingHw::OtherHub(_)) {
+                // The pinned Blaze runtime rejects grouped sends on RS485.
+                for (port, power) in powers.into_iter().enumerate() {
+                    if power.is_finite() {
+                        hub.send_motor_command(port as u8, power as f32);
+                    }
+                }
+                Some(())
+            } else {
+                hub.send_motor_commands(powers)
+            }
+        })
+        .ok()
+        .flatten()
+        .is_some(),
     )
 }
+
+mod fast_teleop;
 
 fn initialize_java_callbacks(robot: &mut Robot) {
     if let Ok(mut hubs) = DRIVE_HUBS.lock() {
         *hubs = [Some(robot.hub_0), robot.hub_1];
     }
     let mut orders = Vec::new();
+    fast_teleop::install(robot, &mut orders);
     JNICrossPinpointHandler::put_on_robot(robot, &mut orders);
     JNICrossOctoQuadHandler::put_on_robot(robot, &mut orders);
     JNICrossBulkReadHandler::put_on_robot(robot, true, &mut orders);
@@ -265,6 +282,8 @@ fn initialize_java_callbacks(robot: &mut Robot) {
         let mut scheduler = REP_SCHED.lock().expect("Blaze scheduler poisoned");
         if scheduler.set_orders(orders).is_ok() {
             robot.add_on_kill_handler(scheduler.on_kill_handler());
+        } else {
+            fast_teleop::abort_start();
         }
     }
 }

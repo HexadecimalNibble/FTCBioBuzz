@@ -8,4 +8,8 @@ public final class BlazeControl {
 
     /** NaN leaves that physical port untouched. */
     public static native boolean writeDrive(int address, double p0, double p1, double p2, double p3);
+    public static native boolean prepareFastTeleop(int pinpoint, int bus, int shooter, int port, boolean reverse);
+    public static native boolean setShooter(double radiansPerSecond, double p, double d, double kv);
+    public static native int readFastTeleop(double[] snapshot);
+    public static native void stopFastTeleop();
 }

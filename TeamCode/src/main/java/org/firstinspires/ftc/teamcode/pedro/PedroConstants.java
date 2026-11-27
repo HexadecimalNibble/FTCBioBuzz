@@ -77,8 +77,13 @@ public class PedroConstants {
   }
 
   public static Follower create(HardwareMap h, boolean allowBlaze, ParkTiming timing) {
+    return create(h, allowBlaze, timing, false);
+  }
+
+  public static Follower create(HardwareMap h, boolean allowBlaze, ParkTiming timing, boolean fastTeleop) {
     PedroNativeLibrary.setInstalledDirectory(h.appContext.getApplicationInfo().nativeLibraryDir);
-    PinpointLocalizer localizer = timing == null
+    PinpointLocalizer localizer = fastTeleop ? new FastPinpointLocalizer(h, localizerConfig)
+        : timing == null
         ? new PinpointLocalizer(h, localizerConfig)
         : new PinpointLocalizer(h, localizerConfig) {
             @Override public void update() {

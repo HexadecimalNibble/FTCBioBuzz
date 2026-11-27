@@ -1816,8 +1816,8 @@ From the repository root, run the following with JDK 21 and the project’s
 Android SDK and Rust/NDK build setup. Close the Driver Station window to end
 the Gradle run.
 
-```powershell
-.\gradlew.bat :TeamCode:testDebugUnitTest --tests '*Simulate.driverStation' -PinteractiveSim
+```bat
+.\gradlew.bat :TeamCode:testDebugUnitTest --tests "*Simulate.driverStation" -PinteractiveSim
 ```
 
 FTCodeSim runs the competition `Auto` and `Teleop` classes with simulated
@@ -1847,6 +1847,6 @@ before enabling it through the existing `Shooter` settings.
 
 Run the automated simulation checks without opening the Driver Station with
 
-```powershell
-.\gradlew.bat :TeamCode:testDebugUnitTest --tests '*Simulate'
+```bat
+.\gradlew.bat :TeamCode:testDebugUnitTest --tests "*Simulate"
 ```

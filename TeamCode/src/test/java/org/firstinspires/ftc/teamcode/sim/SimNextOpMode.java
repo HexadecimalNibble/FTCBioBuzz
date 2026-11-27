@@ -1,0 +1,199 @@
+package org.firstinspires.ftc.teamcode.sim;
+
+import com.qualcomm.ftccommon.FtcEventLoop;
+import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
+import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.eventloop.opmode.OpModeManagerImpl;
+import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import dev.nextftc.hardware.RobotController;
+import dev.nextftc.hardware.actuators.NextMotor;
+import dev.nextftc.robot.opmode.NextOpMode;
+import dev.nextftc.robot.opmode.OpModeHook;
+import org.codeblooded.ftcodesim.hardware.devices.SimTelemetry;
+import org.codeblooded.ftcodesim.input.DefaultKeybinds;
+import org.codeblooded.ftcodesim.input.Keys;
+import org.firstinspires.ftc.robotcore.external.Telemetry;
+import org.firstinspires.ftc.teamcode.opmodes.Auto;
+import org.firstinspires.ftc.teamcode.opmodes.Teleop;
+import org.firstinspires.ftc.teamcode.robot.BiobuzzRobot;
+
+import java.lang.reflect.Field;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/** Binds NextFTC's robot and hooks to FTCodeSim's iterative FTC lifecycle. */
+public abstract class SimNextOpMode extends OpMode {
+    private static final Field ACTIVE_GAMEPAD_1 = field("activeGamepad1");
+    private static final Field ACTIVE_GAMEPAD_2 = field("activeGamepad2");
+    private static final Field ACTIVE_TELEMETRY = field("activeTelemetry");
+    private static final Field ACTIVE_HARDWARE = field("activeHardwareMap");
+    private static final Field HOOKS = field("hooks");
+    private static volatile Set<Integer> shooterKeys = Collections.emptySet();
+
+    BiobuzzRobot robot;
+    NextOpMode mode;
+    private List<OpModeHook> hooks = Collections.emptyList();
+    private boolean started;
+
+    protected abstract NextOpMode create(BiobuzzRobot robot);
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public final void init() {
+        FtcEventLoop eventLoop = mock(FtcEventLoop.class);
+        OpModeManagerImpl manager = mock(OpModeManagerImpl.class);
+        when(eventLoop.getOpModeManager()).thenReturn(manager);
+        when(manager.getHardwareMap()).thenReturn(hardwareMap);
+        // The event loop callback stores the FTC context, which NextFTC requires to be non-null.
+        RobotController.INSTANCE.onCreateEventLoop(mock(android.content.Context.class), eventLoop);
+        shooterKeys = Collections.emptySet();
+        bind(gamepad1, gamepad2, new DriverTelemetry(telemetry), hardwareMap);
+        try {
+            robot = new BiobuzzRobot();
+            mode = create(robot);
+            hooks = (List<OpModeHook>) HOOKS.get(mode);
+            hooks.forEach(hook -> hook.afterConstruction(mode));
+        } catch (ReflectiveOperationException e) {
+            stop();
+            throw new IllegalStateException("Could not bind NextFTC lifecycle hooks", e);
+        } catch (RuntimeException | Error e) {
+            stop();
+            throw e;
+        }
+    }
+
+    @Override
+    public final void init_loop() {
+        try {
+            hooks.forEach(OpModeHook::beforeDisabled);
+            mode.disabledPeriodic();
+            hooks.forEach(OpModeHook::afterDisabled);
+        } catch (RuntimeException | Error e) {
+            stop();
+            throw e;
+        }
+    }
+
+    @Override
+    public final void start() {
+        try {
+            hooks.forEach(OpModeHook::beforeStart);
+            mode.start();
+            started = true;
+            hooks.forEach(OpModeHook::afterStart);
+        } catch (RuntimeException | Error e) {
+            stop();
+            throw e;
+        }
+    }
+
+    @Override
+    public final void loop() {
+        try {
+            hooks.forEach(OpModeHook::beforePeriodic);
+            if (mode instanceof Teleop) {
+                Set<Integer> keys = shooterKeys;
+                gamepad2.triangle |= keys.contains(Keys.R);
+                gamepad2.cross |= keys.contains(Keys.F);
+                gamepad2.square |= keys.contains(Keys.G) || keys.contains(Keys.H);
+                gamepad2.circle |= keys.contains(Keys.H);
+                gamepad2.touchpad |= keys.contains(Keys.T);
+            }
+            mode.periodic();
+            hooks.forEach(OpModeHook::afterPeriodic);
+        } catch (RuntimeException | Error e) {
+            stop();
+            throw e;
+        }
+    }
+
+    @Override
+    public final void stop() {
+        try {
+            if (started) {
+                hooks.forEach(OpModeHook::beforeEnd);
+                mode.end();
+            }
+        } finally {
+            started = false;
+            try {
+                for (int i = hooks.size() - 1; i >= 0; i--) {
+                    hooks.get(i).afterEnd();
+                }
+            } finally {
+                hooks = Collections.emptyList();
+                NextMotor.Companion.getMotorEventLoop().clear();
+                RobotController.INSTANCE.onOpModePostStop(this);
+                bind(null, null, null, null);
+            }
+        }
+    }
+
+    private static Field field(String name) {
+        try {
+            Field field = NextOpMode.class.getDeclaredField(name);
+            field.setAccessible(true);
+            return field;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("NextFTC lifecycle field changed: " + name, e);
+        }
+    }
+
+    private static void bind(Object gamepad1, Object gamepad2, Object telemetry, Object hardware) {
+        try {
+            ACTIVE_GAMEPAD_1.set(null, gamepad1);
+            ACTIVE_GAMEPAD_2.set(null, gamepad2);
+            ACTIVE_TELEMETRY.set(null, telemetry);
+            ACTIVE_HARDWARE.set(null, hardware);
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("Could not bind NextFTC to FTCodeSim", e);
+        }
+    }
+
+    static final class Keyboard extends DefaultKeybinds {
+        @Override public byte[] getByteArray(Set<Integer> keys) {
+            // FTCodeSim sends keyboard packets to gamepad 1. Keep shooter keys separate.
+            shooterKeys = new HashSet<>(keys);
+            return super.getByteArray(keys);
+        }
+    }
+
+    private static final class DriverTelemetry extends SimTelemetry {
+        private final Telemetry downstream;
+
+        DriverTelemetry(Telemetry downstream) {
+            this.downstream = downstream;
+        }
+
+        @Override public Line addLine(String line) { return downstream.addLine(line); }
+        @Override public boolean update() { return downstream.update(); }
+
+        @Override public Item addData(String label, Object value) {
+            downstream.addLine(label + " " + value);
+            return null;
+        }
+
+        @Override public Item addData(String label, String format, Object... values) {
+            return addData(label, String.format(Locale.ROOT, format, values));
+        }
+    }
+
+    @Autonomous(name = "Biobuzz Auto", group = "Competition")
+    public static final class AutonomousMode extends SimNextOpMode {
+        @Override protected NextOpMode create(BiobuzzRobot robot) { return new Auto(robot); }
+    }
+
+    @TeleOp(name = "Biobuzz Teleop", group = "Competition")
+    public static final class TeleopMode extends SimNextOpMode {
+        @Override protected NextOpMode create(BiobuzzRobot robot) {
+            return new Teleop(robot);
+        }
+    }
+
+}

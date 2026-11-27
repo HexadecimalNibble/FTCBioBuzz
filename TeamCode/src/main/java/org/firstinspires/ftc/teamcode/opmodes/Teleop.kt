@@ -24,7 +24,8 @@ import org.firstinspires.ftc.teamcode.robot.HivePosition
 class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode {
   lateinit var driverController: NewCommandGamepad
   lateinit var shooterController: NewCommandGamepad
-  val follower = PedroConstants.create(hardwareMap, true, null, BuildConfig.PEDRO_FAST_TELEOP)
+  private val useFastTeleop = BuildConfig.PEDRO_FAST_TELEOP && hardwareMap.appContext != null
+  val follower = PedroConstants.create(hardwareMap, true, null, useFastTeleop)
   private var fastTeleop: FastTeleop? = null
   private var lastPoseSamples = 0L
   private var poseRate = 0.0
@@ -89,7 +90,7 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
   }
 
   override fun start() {
-    if (BuildConfig.PEDRO_FAST_TELEOP) {
+    if (useFastTeleop) {
       fastTeleop = FastTeleop.prepare(hardwareMap, follower)
     }
     try {
@@ -244,6 +245,7 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
       else -> {}
     }
     robot.shooter.poseSupplier = { follower.pose() }
+    robot.shooter.velocitySupplier = { follower.velocity() }
 
 //    // Move hood to default position
 //    robot.shooter.setHoodPosition()

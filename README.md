@@ -1809,3 +1809,44 @@ its rate. Native Pinpoint samples counts valid replies, and the native shooter
 rate counts accepted encoder responses. The scheduler interval alone cannot
 establish their real rates. Use the same driver inputs and mechanism load
 to compare runs. Verify STOP and same-process OpMode restart on hardware.
+
+## Desktop robot simulator
+
+From the repository root, run the following with JDK 21 and the project’s
+Android SDK and Rust/NDK build setup. Close the Driver Station window to end
+the Gradle run.
+
+```powershell
+.\gradlew.bat :TeamCode:testDebugUnitTest --tests '*Simulate.driverStation' -PinteractiveSim
+```
+
+FTCodeSim runs the competition `Auto` and `Teleop` classes with simulated
+mecanum drive, Pinpoint, intake, transfer, turret and flywheel. The desktop
+run uses the SDK/Pedro path with Java projection. Hub diagnostics and the
+Android Blaze backend require robot hardware.
+
+- **Biobuzz Auto**. Click **INIT**, choose Blue with **Q** or Red with **E**,
+  select **HiveUp** or **HiveDown** with the arrow keys, and confirm with
+  **Semicolon** (Cross/A). Click **START** when ready. STOP and switch to Teleop to
+  continue from the saved pose.
+- **Biobuzz Teleop**. Select an alliance during INIT if you are starting
+  without an auto. Drive with **W/A/S/D** and turn with **U/O**. Press **R** to
+  enable auto-aim and spin up, then press **F** to shoot while driving. Press
+  **Semicolon** to run auto intake, **T** to switch HIVE, **G** to disable auto-aim,
+  and **H** to stop the flywheel. With two controllers, gamepad 1 drives and
+  gamepad 2 uses Triangle/Y to aim and Cross/A to shoot.
+
+For field visualization, connect AdvantageScope to the simulator’s RLOG
+server on `localhost:5800` after INIT. Use `-PsimAutoScope` to let FTCodeSim
+configure and open an installed AdvantageScope. RLOG recordings go to
+`TeamCode/sim-logs/`. Look under `Biobuzz` for turret angle, flywheel RPM,
+shot count, shots while moving, HIVE hits, and projectile poses. The desktop
+model estimates ball pickup and horizontal flight. The simulator enables
+moving-shot compensation. A physical robot needs a measured projectile speed
+before enabling it through the existing `Shooter` settings.
+
+Run the automated simulation checks without opening the Driver Station with
+
+```powershell
+.\gradlew.bat :TeamCode:testDebugUnitTest --tests '*Simulate'
+```

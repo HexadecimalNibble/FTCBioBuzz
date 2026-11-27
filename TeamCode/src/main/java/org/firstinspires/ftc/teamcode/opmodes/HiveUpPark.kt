@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.opmodes
 import com.pedropathing.api.PoseFactory
 import com.pedropathing.paths.Path
 import com.pedropathing.paths.interpolator.Interpolator
+import com.pedropathing.utils.Angle
 import org.firstinspires.ftc.teamcode.AllianceColor
 import org.firstinspires.ftc.teamcode.BioBuzzConstants
 import org.firstinspires.ftc.teamcode.BuildConfig
@@ -22,7 +23,13 @@ internal class HiveUpPark(private val alliance: AllianceColor) {
 
   fun path(useRust: Boolean, timing: ParkTiming): Path =
     RustPaths.curve(useRust, timing.projectionRecorder(), start, control, end)
-      .heading(Interpolator.tangent)
+      .heading(Interpolator.geometric { curve, t ->
+        // Leave room for the chassis to turn after driving away from the wall.
+        val blend = ((t - 0.05) / 0.13).coerceIn(0.0, 1.0)
+        val easedBlend = blend * blend * (3.0 - 2.0 * blend)
+        val tangent = curve.tangent(t).theta()
+        Angle.normalize(start.heading() + Angle.error(start.heading(), tangent) * easedBlend)
+      })
 
   fun configuration(path: Path, useRust: Boolean, scenario: String): String {
     val requested = if (useRust) "rust" else "java"

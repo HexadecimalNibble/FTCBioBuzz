@@ -1836,6 +1836,12 @@ Android Blaze backend require robot hardware.
   and **H** to stop the flywheel. With two controllers, gamepad 1 drives and
   gamepad 2 uses Triangle/Y to aim and Cross/A to shoot.
 
+After stopping an auto, click **Open Last Auto** in the Driver Station to
+open the latest saved autonomous recording in AdvantageScope. With a standard
+Windows installation, the button opens the **Biobuzz Auto Replay** field view
+with the robot pose attached. Scrub past INIT, then press **Space** to play.
+If Windows cannot open the recording, **Show Log** finds it in File Explorer.
+
 For field visualization, connect AdvantageScope to the simulator’s RLOG
 server on `localhost:5800` after INIT. Use `-PsimAutoScope` to let FTCodeSim
 configure and open an installed AdvantageScope. RLOG recordings go to

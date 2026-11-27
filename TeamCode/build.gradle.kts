@@ -47,10 +47,6 @@ dependencies {
   // Kotlin reflection
   implementation(libs.kotlin.reflect)
 
-  testImplementation("org.codeblooded.ftcodesim:ftcodesim:0.3.1-beta") {
-    // FTCodeSim launches its own Driver Station jar, which already bundles Jamepad.
-    exclude(group = "com.github.WilliamAHartman", module = "Jamepad")
-  }
   testImplementation("junit:junit:4.13.2")
   testImplementation("org.mockito:mockito-subclass:5.18.0")
 }
@@ -62,3 +58,4 @@ tasks.withType<Test>().configureEach {
 }
 
 apply(from = "pedro-native.gradle")
+apply(from = "driver-station.gradle")

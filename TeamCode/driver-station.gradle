@@ -1,0 +1,73 @@
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+
+def simulator = 'org.codeblooded.ftcodesim:ftcodesim:0.3.1-beta'
+dependencies.add('testImplementation', simulator) {
+    // The bundled Driver Station already includes Jamepad.
+    exclude group: 'com.github.WilliamAHartman', module: 'Jamepad'
+}
+
+def simulatorDistribution = configurations.create('simulatorDistribution') {
+    canBeConsumed = false
+    transitive = false
+}
+dependencies.add(simulatorDistribution.name, "${simulator}@aar")
+
+def stationAsset = 'assets/DriverStationWindow-all.jar'
+def stockStation = layout.buildDirectory.file("intermediates/simulator/${stationAsset}")
+def extractStation = tasks.register('extractSimulatorDriverStation') {
+    inputs.files(simulatorDistribution)
+    outputs.file(stockStation)
+    doLast {
+        new ZipFile(simulatorDistribution.singleFile).withCloseable { aar ->
+            new ZipInputStream(aar.getInputStream(aar.getEntry('classes.jar'))).withCloseable { classes ->
+                def entry = classes.nextEntry
+                while (entry != null && entry.name != stationAsset) {
+                    entry = classes.nextEntry
+                }
+                if (entry == null) throw new GradleException("FTCodeSim is missing ${stationAsset}")
+                def target = stockStation.get().asFile
+                target.parentFile.mkdirs()
+                target.withOutputStream { output -> classes.transferTo(output) }
+            }
+        }
+    }
+}
+
+def compileStation = tasks.register('compileSimulatorDriverStation', JavaCompile) {
+    dependsOn(extractStation)
+    source = fileTree('src/driverStation/java')
+    classpath = files(stockStation)
+    destinationDirectory = layout.buildDirectory.dir('intermediates/simulator/driverStationClasses')
+    options.release = 17
+}
+def replayClasses = tasks.register('jarSimulatorReplay', Jar) {
+    destinationDirectory = layout.buildDirectory.dir('intermediates/simulator')
+    archiveFileName = 'replay-classes.jar'
+    from(compileStation.flatMap { it.destinationDirectory })
+}
+dependencies.add('testImplementation', files(replayClasses.flatMap { it.archiveFile }))
+
+if (providers.gradleProperty('interactiveSim').isPresent()) {
+    def launcher = 'org.firstinspires.ftc.teamcode.sim.DriverStationReplay'
+    def replayResources = layout.buildDirectory.dir('intermediates/simulator/replay')
+    def replayStation = tasks.register('packageSimulatorDriverStation', Jar) {
+        dependsOn(extractStation, compileStation)
+        destinationDirectory = replayResources.map { it.dir('assets') }
+        archiveFileName = 'DriverStationWindow-all.jar'
+        manifest.attributes('Main-Class': launcher)
+        from({ zipTree(stockStation.get().asFile) }) {
+            exclude('META-INF/MANIFEST.MF')
+        }
+        from(compileStation.flatMap { it.destinationDirectory })
+        from('src/driverStation/resources')
+    }
+    tasks.withType(Test).matching { it.name == 'testDebugUnitTest' }.configureEach { test ->
+        test.dependsOn(replayStation)
+        // AGP populates the test classpath after task configuration. Prepend the asset before launch.
+        test.doFirst {
+            test.classpath = files(replayResources) + test.classpath
+        }
+        test.outputs.upToDateWhen { false }
+    }
+}

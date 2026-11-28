@@ -3,6 +3,12 @@ pluginManagement {
         google()
         mavenCentral()
         gradlePluginPortal()
+        maven("https://repo.dairy.foundation/releases") {
+            content {
+                includeGroup("dev.frozenmilk")
+                includeGroup("dev.frozenmilk.sinister.sloth.load")
+            }
+        }
     }
 }
 

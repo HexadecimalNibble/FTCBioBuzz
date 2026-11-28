@@ -10,6 +10,21 @@ To use this Android Studio project, you will need Android Studio Ladybug (2024.2
 
 To program your robot in Blocks or OnBot Java, you do not need Android Studio.
 
+## Deploying to the Control Hub on Windows
+
+Install Android SDK Platform-Tools through Android Studio and save the robot's Wi-Fi profile in Windows. Stop the active OpMode before deploying.
+
+```powershell
+.\push.bat -Full   # First install, or after changing dependencies, resources, or pinned classes
+.\push.bat         # Hot reload TeamCode with Sloth after the full install
+```
+
+Make sure the Robot Controller app is running before the first hot reload. After an upload, the `Processed Sloth Load` notification confirms the controller loaded the new code.
+
+The script builds on your current network, then connects to `12649-RC` and deploys to `192.168.43.1:5555`. It restores the previous Wi-Fi connection after deployment, including when deployment fails. Use `-SkipWifi` if you're already connected to the hub through another network, or run `.\push.bat -Help` to see the Wi-Fi and ADB overrides.
+
+The Sloth runtime and Load Gradle plugin share a version in `gradle/libs.versions.toml`. A full install runs Sloth's cleanup task before installing the APK. See the [Sloth setup guide](https://github.com/Dairy-Foundation/Sloth#installation) for details.
+
 ## Getting Started
 If you are new to robotics or new to the *FIRST* Tech Challenge, then you should consider reviewing the [FTC Blocks Tutorial](https://ftc-docs.firstinspires.org/programming_resources/blocks/Blocks-Tutorial.html) to get familiar with how to use the control system:
 

@@ -1,6 +1,13 @@
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.android)
+  alias(libs.plugins.sloth.load)
+}
+
+load {
+  if (providers.environmentVariable("ANDROID_SERIAL").isPresent) {
+    autoconnect = dev.frozenmilk.sinister.sloth.AutoConnect.NEVER
+  }
 }
 
 // Official FTC application configuration

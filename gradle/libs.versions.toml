@@ -6,6 +6,7 @@ pedro-tuning = "1.0.3"
 blaze-ftc = "0.1.67"
 nextftc = "0.3.0"
 panels = "0.3.2+1.0.13"
+sloth = "0.3.2"
 
 [libraries]
 pedro-revhub = { group = "com.pedropathing", name = "revhub", version.ref = "pedro-revhub" }
@@ -14,7 +15,7 @@ ivy = { group = "com.pedropathing.ivy", name = "pedro", version = "1.1.1" }
 
 nextftc-robot = { group = "dev.nextftc.v2", name = "robot", version.ref = "nextftc" }
 
-sloth = { group = "dev.frozenmilk.sinister", name = "Sloth", version = "0.3.2" }
+sloth = { group = "dev.frozenmilk.sinister", name = "Sloth", version.ref = "sloth" }
 kotlin-reflect = { group = "org.jetbrains.kotlin", name = "kotlin-reflect", version.ref = "kotlin" }
 
 blaze-ftc = { group = "dev.anygeneric", name = "blazeftc", version.ref = "blaze-ftc" }
@@ -26,6 +27,7 @@ panels = { group = "com.bylazar.sloth", name = "fullpanels", version.ref = "pane
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+sloth-load = { id = "dev.frozenmilk.sinister.sloth.load", version.ref = "sloth" }
 
 [bundles]
 pedro = [

@@ -1,7 +1,7 @@
 # Deployment workflow adapted from https://github.com/BeepBot99/CodeBloodedBiobuzzV1/blob/ba25f74ef4e0efbd0348bda2856183dd174d5795/push.bat
 [CmdletBinding()]
 param(
-    [ValidateNotNullOrEmpty()][string]$RobotSsid = '12649-RC',
+    [ValidateNotNullOrEmpty()][string]$RobotSsid = '25620-C-RC',
     [ValidateNotNullOrEmpty()][string]$WifiProfile = $RobotSsid,
     [string]$WifiInterface,
     [ValidatePattern('^(?:[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[a-fA-F0-9:]+\]):\d{1,5}$')]

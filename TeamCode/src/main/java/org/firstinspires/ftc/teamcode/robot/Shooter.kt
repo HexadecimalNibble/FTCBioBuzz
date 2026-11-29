@@ -10,6 +10,7 @@ import dev.nextftc.hardware.actuators.NextServo
 import dev.nextftc.hardware.sensors.NextAnalogInput
 import dev.nextftc.robot.Mechanism
 import dev.nextftc.units.Radians
+import dev.nextftc.units.RotationsPerMinute
 import dev.nextftc.units.degrees
 import dev.nextftc.units.measuretypes.Angle
 import dev.nextftc.units.measuretypes.AngularVelocity
@@ -74,6 +75,9 @@ class Shooter : Mechanism {
     // Effective horizontal projectile velocity (in/s).
     @JvmField
     var projectileHorizontalSpeedInPerSec = 0.0
+    // Set to the measured flywheel RPM for the speed above. Zero selects fixed-speed lead.
+    @JvmField
+    var projectileReferenceFlywheelRpm = 0.0
   }
 
   // region Turret Vars
@@ -427,12 +431,9 @@ class Shooter : Mechanism {
     var aimY = dy
 
     // region Shoot on the Move
-    if (
-      shootOnMoveEnabled &&
-      projectileHorizontalSpeedInPerSec > 0.0 &&
-      projectileHorizontalSpeedInPerSec.isFinite() &&
-      ::velocitySupplier.isInitialized
-    ) {
+    val projectileSpeed =
+      if (shootOnMoveEnabled && ::velocitySupplier.isInitialized) estimateHorizontalProjectileSpeed() else 0.0
+    if (projectileSpeed > 0.0 && projectileSpeed.isFinite()) {
       val fieldVelocity = velocitySupplier()
 
       // Velocity of the turret pivot, including velocity caused by
@@ -445,7 +446,7 @@ class Shooter : Mechanism {
         dy = dy,
         velocityX = turretVx,
         velocityY = turretVy,
-        projectileSpeed = projectileHorizontalSpeedInPerSec
+        projectileSpeed = projectileSpeed
       )
 
       // If no valid intercept exists, retain the direct aiming vector.
@@ -477,6 +478,18 @@ class Shooter : Mechanism {
 
       setShooterVelocity(shooterVelocity)
     }
+  }
+
+  private fun estimateHorizontalProjectileSpeed(): Double {
+    val referenceSpeed = projectileHorizontalSpeedInPerSec
+    val referenceRpm = projectileReferenceFlywheelRpm
+    if (referenceRpm <= 0 || !referenceRpm.isFinite() || referenceSpeed <= 0 || !referenceSpeed.isFinite()) {
+      return referenceSpeed
+    }
+    // A stale native stream must not switch the motor back to SDK reads mid-session.
+    val measuredRpm = nativeTeleop?.freshShooterRpm() ?: shooterMotor1.encoderVelocity.into(RotationsPerMinute)
+    val scaledSpeed = referenceSpeed * (measuredRpm / referenceRpm)
+    return if (scaledSpeed > 0.0 && scaledSpeed.isFinite()) scaledSpeed else referenceSpeed
   }
 
   /**

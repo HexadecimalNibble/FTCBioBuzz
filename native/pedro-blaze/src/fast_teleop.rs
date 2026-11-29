@@ -397,6 +397,9 @@ pub extern "system" fn Java_org_ftcbiobuzz_pedro_BlazeControl_readFastTeleop(
         }
         let mut values = [0.0; 10];
         let mut status = 1 | if state.shooter_hub.is_some() { 4 } else { 0 };
+        if state.previous.is_some_and(|(time, _)| time.elapsed() <= STALE) {
+            status |= 8;
+        }
         if let Some((pose, _)) = state.last_pose.filter(|(_, time)| time.elapsed() <= STALE) {
             values[..6].copy_from_slice(&[
                 pose.x_position.into(),

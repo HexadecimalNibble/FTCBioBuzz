@@ -57,6 +57,16 @@ public final class FastPinpointLocalizerTest {
         assertEquals(1, localizer.velocity().omega, 1e-9);
     }
 
+    @Test public void calibratedShotReceivesRpmOnlyWhileNativeFeedbackIsFresh() {
+        FastPinpointLocalizer localizer = localizerAt(30, 20, 0.5);
+        FastTeleop input = new FastTeleop(localizer);
+        input.snapshot[8] = 2400.0 * (2 * Math.PI / 60);
+        input.applySnapshot(1 | 4 | 8);
+        assertEquals(2400.0, input.freshShooterRpm(), 1e-9);
+        input.applySnapshot(1 | 4);
+        assertTrue(Double.isNaN(input.freshShooterRpm()));
+    }
+
     private static FastPinpointLocalizer localizerAt(double x, double y, double heading) {
         HardwareMap hardware = mock(HardwareMap.class);
         GoBildaPinpointDriver pinpoint = mock(GoBildaPinpointDriver.class);

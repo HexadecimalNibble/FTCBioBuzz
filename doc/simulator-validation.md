@@ -126,6 +126,13 @@ The limits are illustrative RPM errors. The comparison reports spin-up and
 coast errors separately. This sweep measures unloaded motor response.
 Loaded flywheel recovery and projectile speed require measured shots.
 
+For moving-shot tuning, enter the measured horizontal projectile speed
+and the RPM of that same shot in `projectileHorizontalSpeedInPerSec` and
+`projectileReferenceFlywheelRpm`. The controller scales speed using the
+current encoder feedback. A zero reference RPM selects fixed-speed lead.
+The native profile uses the fixed reference speed while RPM feedback is
+stale. The desktop moving-shot example uses the model's estimated calibration.
+
 ## Evidence to compare before deploying
 
 Use the same commit, hardware configuration, gains and code profile for paired

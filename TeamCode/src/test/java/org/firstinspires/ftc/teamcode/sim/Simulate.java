@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.sim;
 
 import com.pedropathing.ivy.Scheduler;
 import com.pedropathing.math.Pose;
+import com.pedropathing.math.Velocity;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Gamepad;
@@ -45,11 +46,13 @@ public final class Simulate {
     private SimNextOpMode mode;
     private boolean previousMovingShots;
     private double previousProjectileSpeed;
+    private double previousProjectileReferenceRpm;
 
     @Before
     public void resetRobotState() {
         previousMovingShots = Shooter.shootOnMoveEnabled;
         previousProjectileSpeed = Shooter.projectileHorizontalSpeedInPerSec;
+        previousProjectileReferenceRpm = Shooter.projectileReferenceFlywheelRpm;
         RobotData.INSTANCE.setAllianceColor(null);
         RobotData.INSTANCE.setAuto(null);
     }
@@ -61,6 +64,7 @@ public final class Simulate {
         } finally {
             Shooter.shootOnMoveEnabled = previousMovingShots;
             Shooter.projectileHorizontalSpeedInPerSec = previousProjectileSpeed;
+            Shooter.projectileReferenceFlywheelRpm = previousProjectileReferenceRpm;
         }
     }
 
@@ -98,6 +102,7 @@ public final class Simulate {
     private static void enableMovingShotScenario() {
         Shooter.shootOnMoveEnabled = true;
         Shooter.projectileHorizontalSpeedInPerSec = SimBiobuzzHardware.PROJECTILE_SPEED;
+        Shooter.projectileReferenceFlywheelRpm = SimBiobuzzHardware.REFERENCE_SHOT_RPM;
     }
 
     @Test
@@ -183,6 +188,30 @@ public final class Simulate {
         mode.gamepad1.left_stick_x = -0.22f;
         runUntil(() -> hardware.movingShots >= 2, 2500);
         runUntil(() -> hardware.hits > 0, 1500);
+    }
+
+    @Test public void movingShotLeadDecreasesAsMeasuredFlywheelRpmIncreases() {
+        enableMovingShotScenario();
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        Shooter shooter = mode.robot.getShooter();
+        shooter.setVelocitySupplier(() -> new Velocity(0, 25, 0));
+        Pose pose = new Pose(30, 54, 0);
+        hardware.flywheel.setPower(0.4);
+        hardware.advancePhysics(1.2);
+        shooter.autoAlign(pose);
+        double lowSpeedLead = shooter.getTargetTurretAngle().getBaseUnitMagnitude();
+
+        hardware.flywheel.setPower(0.65);
+        hardware.advancePhysics(1.2);
+        shooter.autoAlign(pose);
+        double highSpeedLead = shooter.getTargetTurretAngle().getBaseUnitMagnitude();
+        assertTrue("A faster ball should need less lead during the same strafe",
+                lowSpeedLead - highSpeedLead > Math.toRadians(2));
+        shooter.setVelocitySupplier(() -> new Velocity(0, 0, 4));
+        shooter.autoAlign(pose);
+        assertTrue("A turn moves the turret pivot even when the chassis center is stationary",
+                shooter.getTargetTurretAngle().getBaseUnitMagnitude() < -0.01);
     }
 
     @Test(timeout = 10000)

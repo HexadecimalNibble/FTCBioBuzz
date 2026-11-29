@@ -24,6 +24,7 @@ public final class FastTeleop implements AutoCloseable {
     private final FastPinpointLocalizer localizer;
     private boolean ready;
     private boolean nativeShooter;
+    private boolean shooterFeedbackFresh;
 
     FastTeleop(FastPinpointLocalizer localizer) {
         this.localizer = localizer;
@@ -75,6 +76,7 @@ public final class FastTeleop implements AutoCloseable {
     void applySnapshot(int flags) {
         ready = (flags & 2) != 0;
         nativeShooter = (flags & 4) != 0;
+        shooterFeedbackFresh = nativeShooter && (flags & 8) != 0;
         localizer.update();
     }
 
@@ -83,6 +85,7 @@ public final class FastTeleop implements AutoCloseable {
     public long poseSamples() { return (long) snapshot[6]; }
     public long shooterSamples() { return (long) snapshot[7]; }
     public double shooterRpm() { return snapshot[8] * (60 / (2 * Math.PI)); }
+    public double freshShooterRpm() { return shooterFeedbackFresh ? shooterRpm() : Double.NaN; }
     public double shooterPower() { return snapshot[9]; }
 
     public void shooterTarget(double radiansPerSecond, double p, double d, double kv) {
@@ -109,6 +112,7 @@ public final class FastTeleop implements AutoCloseable {
     @Override
     public void close() {
         ready = false;
+        shooterFeedbackFresh = false;
         BlazeControl.stopFastTeleop();
     }
 }

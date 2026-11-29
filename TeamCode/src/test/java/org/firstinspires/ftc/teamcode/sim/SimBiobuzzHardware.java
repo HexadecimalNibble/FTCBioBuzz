@@ -45,7 +45,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     static final double PROJECTILE_SPEED = 130.0; // Approximate horizontal speed in inches/s.
     private static final MotionVector TELEOP_START = new MotionVector(34, 35, 0);
     private static final int CAPACITY = 3;
-    private static final double REFERENCE_SHOT_RPM = 2300.0;
+    static final double REFERENCE_SHOT_RPM = 2300.0;
     private static final double TURRET_OFFSET = -28.0 / 25.4;
     private static final double HIVE_RADIUS = 4.0;
     private static final double FIELD_SIZE_INCHES = 141.5;

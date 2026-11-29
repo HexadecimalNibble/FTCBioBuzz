@@ -58,7 +58,9 @@ tasks.withType<Test>().configureEach {
   systemProperty("biobuzz.simBatteryVoltage", providers.gradleProperty("simBatteryVoltage").getOrElse("13.0"))
   systemProperty("biobuzz.simFieldBalls", providers.gradleProperty("simFieldBalls").getOrElse(""))
   systemProperty("biobuzz.exportDriveTrace", providers.gradleProperty("exportSimDriveTrace").isPresent)
-  if (providers.gradleProperty("exportSimDriveTrace").isPresent) {
+  systemProperty("biobuzz.exportFlywheelTrace", providers.gradleProperty("exportSimFlywheelTrace").isPresent)
+  if (providers.gradleProperty("exportSimDriveTrace").isPresent ||
+    providers.gradleProperty("exportSimFlywheelTrace").isPresent) {
     val traceDirectory = layout.buildDirectory.dir("sim-calibration")
     systemProperty("biobuzz.driveTraceDirectory", traceDirectory.get().asFile.absolutePath)
     outputs.dir(traceDirectory)

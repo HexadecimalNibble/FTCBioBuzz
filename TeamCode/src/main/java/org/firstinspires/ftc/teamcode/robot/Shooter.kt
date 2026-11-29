@@ -38,6 +38,8 @@ enum class HivePosition(val pose: Pose) {
 @Configurable
 class Shooter : Mechanism {
   companion object {
+    const val FLYWHEEL_ENCODER_TICKS_PER_REV = 28.0
+
     @JvmField
     var shooterP = 0.005
     @JvmField
@@ -128,7 +130,7 @@ class Shooter : Mechanism {
   // Shooter motor 1 has an encoder.
   val shooterMotor1 = NextMotor(
     "ShooterMotor1",
-    anglePerCount = (2 * PI / 28).radians
+    anglePerCount = (2 * PI / FLYWHEEL_ENCODER_TICKS_PER_REV).radians
   )
 
 //  private val shooterMotor2 =

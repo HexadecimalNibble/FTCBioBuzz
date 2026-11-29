@@ -107,6 +107,25 @@ acceleration CSVs still compare their powered phase. Supply
 `--robot-voltage 12.3` for an older robot trace when its voltage was
 recorded separately.
 
+## Compare flywheel spin-up and coast-down
+
+Run **Flywheel Measurement** on the Control Hub with the mechanism unloaded
+and stationary.
+It uses the competition encoder scale, commands half power for 1.5 seconds,
+then selects zero output in FLOAT mode for 2 seconds of coast. It restores
+the prior run mode and zero-power behavior afterward. The Driver Station
+shows the path to the CSV. Export the simulator sweep at the measured supply
+voltage. This example uses 12.3 V.
+
+```powershell
+.\gradlew.bat :TeamCode:testDebugUnitTest --tests "*SimFlywheelTraceTest" -PexportSimFlywheelTrace "-PsimBatteryVoltage=12.3"
+python tools\compare-drive-traces.py robot-flywheel.csv TeamCode\build\sim-calibration\flywheel.csv --max-rmse 150 --max-error 300
+```
+
+The limits are illustrative RPM errors. The comparison reports spin-up and
+coast errors separately. This sweep measures unloaded motor response.
+Loaded flywheel recovery and projectile speed require measured shots.
+
 ## Evidence to compare before deploying
 
 Use the same commit, hardware configuration, gains and code profile for paired

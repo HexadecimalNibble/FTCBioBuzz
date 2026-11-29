@@ -1,4 +1,4 @@
-"""Compare a Control Hub drivetrain measurement with the simulator."""
+"""Compare Control Hub drive or flywheel measurements with the simulator."""
 
 import argparse
 import bisect
@@ -61,17 +61,20 @@ def read_trace(path, fallback_voltage=None):
                 raise ValueError(f"{path}: invalid battery voltage")
             phase_samples.setdefault(name, {})[timestamp] = velocity, voltage
 
-    required_phases = {"powered", "braking"} if has_phases else {"powered"}
-    if len(motions) != 1 or set(phase_samples) != required_phases:
-        raise ValueError(f"{path}: expected one motion with complete {' and '.join(sorted(required_phases))} phases")
+    if len(motions) != 1:
+        raise ValueError(f"{path}: expected samples for one motion")
+    motion = motions.pop()
+    if not motion[0] or motion[1] not in {"in/s", "rad/s", "rpm"}:
+        raise ValueError(f"{path}: invalid motion axis or velocity unit")
+    zero_power_phase = "coasting" if motion[1] == "rpm" else "braking"
+    required_phases = {"powered", zero_power_phase} if has_phases else {"powered"}
+    if set(phase_samples) != required_phases:
+        raise ValueError(f"{path}: expected complete {' and '.join(sorted(required_phases))} phases")
     if has_phases:
-        transition = phase_starts["braking"] - phase_starts["powered"]
+        transition = phase_starts[zero_power_phase] - phase_starts["powered"]
         powered_duration = phase_settings["powered"][0]
         if transition < powered_duration - 2e-9 or transition > powered_duration + MAX_SAMPLE_GAP:
-            raise ValueError(f"{path}: braking did not start on time")
-    motion = motions.pop()
-    if not motion[0] or motion[1] not in {"in/s", "rad/s"}:
-        raise ValueError(f"{path}: invalid motion axis or velocity unit")
+            raise ValueError(f"{path}: {zero_power_phase} did not start on time")
 
     phases = {}
     for name, samples in phase_samples.items():
@@ -84,8 +87,8 @@ def read_trace(path, fallback_voltage=None):
         velocities, voltages = zip(*(samples[time] for time in timestamps))
         if name == "powered" and (power == 0 or not any(velocities)):
             raise ValueError(f"{path}: no powered motion recorded")
-        if name == "braking" and power != 0:
-            raise ValueError(f"{path}: braking phase has nonzero command power")
+        if name != "powered" and power != 0:
+            raise ValueError(f"{path}: {name} phase has nonzero command power")
         phases[name] = Phase(duration, power, timestamps, velocities,
                              None if any(voltage is None for voltage in voltages) else voltages)
     return motion, phases
@@ -126,10 +129,10 @@ def compare(name, real, sim, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("robot_csv", help="Control Hub Acceleration Measurement CSV")
-    parser.add_argument("sim_csv", help="Simulator measurement CSV for the same axis")
-    parser.add_argument("--max-rmse", required=True, type=float, help="Per-phase velocity RMSE in in/s or rad/s")
-    parser.add_argument("--max-error", required=True, type=float, help="Per-phase peak velocity error in in/s or rad/s")
+    parser.add_argument("robot_csv", help="Control Hub Acceleration or Flywheel Measurement CSV")
+    parser.add_argument("sim_csv", help="Simulator measurement CSV for the same motion")
+    parser.add_argument("--max-rmse", required=True, type=float, help="Per-phase velocity RMSE in in/s, rad/s, or rpm")
+    parser.add_argument("--max-error", required=True, type=float, help="Per-phase peak velocity error in in/s, rad/s, or rpm")
     parser.add_argument("--max-voltage-delta", default=0.25, type=float,
                         help="Maximum difference in mean voltage per phase (default %(default)s V)")
     parser.add_argument("--robot-voltage", type=float, help="Measured supply voltage for older robot CSVs")
@@ -144,14 +147,14 @@ def main():
         robot_motion, real = read_trace(args.robot_csv, args.robot_voltage)
         sim_motion, sim = read_trace(args.sim_csv)
         if robot_motion != sim_motion:
-            raise ValueError("Robot and simulator must use the same drive axis and velocity unit.")
+            raise ValueError("Robot and simulator must use the same motion and velocity unit.")
         metrics = {name: compare(name, real[name], sim[name], args)
-                   for name in ("powered", "braking") if name in real and name in sim}
+                   for name in ("powered", "braking", "coasting") if name in real and name in sim}
     except (OSError, KeyError, TypeError, ValueError, OverflowError) as error:
         parser.error(str(error))
 
     axis, unit = robot_motion
-    if "braking" not in metrics:
+    if len(metrics) == 1:
         print("Legacy inputs cover the powered phase only.")
     passed = True
     for name, (count, supply, rmse, peak) in metrics.items():

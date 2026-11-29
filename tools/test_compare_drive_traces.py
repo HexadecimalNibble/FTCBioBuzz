@@ -21,7 +21,7 @@ class CompareDriveTracesTest(unittest.TestCase):
         self.sim = Path(folder.name) / "sim.csv"
 
     def write_trace(self, path, *, motion="Turn (+yaw)", unit="rad/s", volts=12.3,
-                    brake_error=0, complete=True, brake_delay=0):
+                    brake_error=0, complete=True, brake_delay=0, zero_power_phase="braking"):
         with path.open("w", newline="", encoding="utf-8") as output:
             writer = csv.writer(output)
             writer.writerow(SAMPLE_COLUMNS)
@@ -30,7 +30,7 @@ class CompareDriveTracesTest(unittest.TestCase):
                 writer.writerow(["sample", t, motion, "powered", t, 1.5, 1, t, unit, volts])
             for index in range(76 if complete else 35):
                 t = index / 100
-                writer.writerow(["sample", 1.5 + brake_delay + t, motion, "braking", t,
+                writer.writerow(["sample", 1.5 + brake_delay + t, motion, zero_power_phase, t,
                                  0.75, 0, 1.5 - t + brake_error, unit, volts])
 
     def compare(self, *options):
@@ -56,6 +56,15 @@ class CompareDriveTracesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertRegex(result.stdout, r"powered.*RMSE 0\.000")
         self.assertRegex(result.stdout, r"braking.*RMSE 0\.150")
+
+    def test_flywheel_comparison_requires_coast_and_reports_rpm(self):
+        self.write_trace(self.robot, motion="Flywheel", unit="rpm", zero_power_phase="coasting")
+        self.write_trace(self.sim, motion="Flywheel", unit="rpm")
+        self.assertIn("expected complete coasting and powered phases", self.compare().stderr)
+        self.write_trace(self.sim, motion="Flywheel", unit="rpm", zero_power_phase="coasting")
+        result = self.compare()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"coasting.*RMSE 0\.000 rpm")
 
     def test_requires_matched_supply_even_with_identical_motion(self):
         self.write_trace(self.robot, volts=12.0)

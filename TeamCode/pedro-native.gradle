@@ -29,3 +29,22 @@ registerNative('buildPedroAndroid', 'pedro', '.', ['-p', 'pedro-android'])
 if (enableBlaze) {
     registerNative('buildPedroBlaze', 'pedro-blaze', 'pedro-blaze', [])
 }
+
+if (providers.gradleProperty('simRustProjection').map { it.toBoolean() }.getOrElse(true)) {
+    def hostTarget = layout.buildDirectory.dir('native/simulator')
+    def hostLibrary = hostTarget.map { it.file("debug/${System.mapLibraryName('pedro_android')}") }
+    def buildHost = tasks.register('buildPedroSimulatorJni', Exec) {
+        workingDir rustRoot.asFile
+        inputs.files(fileTree(rustRoot.asFile) {
+            include 'Cargo.toml', 'Cargo.lock', 'pedro-core/Cargo.toml', 'pedro-core/src/**/*.rs',
+                    'pedro-android/Cargo.toml', 'pedro-android/src/**/*.rs'
+        })
+        outputs.file(hostLibrary)
+        commandLine 'cargo', 'build', '--locked', '-p', 'pedro-android', '--target-dir', hostTarget.get().asFile
+    }
+    tasks.withType(Test).configureEach {
+        dependsOn(buildHost)
+        systemProperty 'java.library.path', hostTarget.get().dir('debug').asFile.absolutePath
+        systemProperty 'biobuzz.requireRustProjection', true
+    }
+}

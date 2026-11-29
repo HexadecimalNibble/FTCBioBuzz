@@ -4,6 +4,7 @@ import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.CRServoImplEx;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorImplEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.DigitalChannel;
 import com.qualcomm.robotcore.hardware.HardwareDevice;
 import com.qualcomm.robotcore.hardware.PwmControl;
@@ -13,13 +14,15 @@ import org.codeblooded.ftcodesim.ascope.SourceType;
 import org.codeblooded.ftcodesim.ascope.boundaries.MotionVector;
 import org.codeblooded.ftcodesim.ascope.boundaries.RobotGeometry;
 import org.codeblooded.ftcodesim.hardware.SimHardwareMap;
-import org.codeblooded.ftcodesim.hardware.devices.SimHardwareMechanism;
 import org.codeblooded.ftcodesim.hardware.devices.SimMotor;
-import org.codeblooded.ftcodesim.hardware.devices.SimPinpoint;
+import org.codeblooded.ftcodesim.hardware.devices.SimVoltageSensor;
+import org.codeblooded.ftcodesim.hardware.drivetrain.SimDrivetrainMotor;
 import org.codeblooded.ftcodesim.hardware.drivetrain.SimMecanumConfig;
 import org.codeblooded.ftcodesim.hardware.drivetrain.SimulatedMecanum;
 import org.firstinspires.ftc.teamcode.BioBuzzConstants;
-import org.firstinspires.ftc.teamcode.pedro.PedroConstants;
+import com.pedropathing.algorithm.ForesightConfig;
+import com.pedropathing.math.Matrix;
+import com.pedropathing.math.Vector2D;
 import org.firstinspires.ftc.teamcode.robot.HivePosition;
 import org.psilynx.psikit.core.Logger;
 import org.psilynx.psikit.core.wpi.math.Pose2d;
@@ -32,6 +35,7 @@ import java.util.Map;
 
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -41,19 +45,31 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     static final double PROJECTILE_SPEED = 130.0; // Approximate horizontal speed in inches/s.
     private static final MotionVector TELEOP_START = new MotionVector(34, 35, 0);
     private static final int CAPACITY = 3;
+    private static final double REFERENCE_SHOT_RPM = 2300.0;
     private static final double TURRET_OFFSET = -28.0 / 25.4;
     private static final double HIVE_RADIUS = 4.0;
 
+    private static final double MAX_PHYSICS_STEP_SECONDS = 0.005;
+    private static final double MAX_CATCH_UP_SECONDS = 0.100;
+
     final SimulatedMecanum drive;
+    final BiobuzzSimPinpoint pinpoint;
     final SimMotor flywheel;
     final SimMotor intake;
     final SimMotor transfer;
+    private final SimVoltageSensor battery;
     private final Map<String, DcMotorImplEx> nextMotors = new HashMap<>();
+    private final List<Wheel> wheels = new ArrayList<>();
+    private long lastUpdateNanos;
+    private double deltaTime;
+    private double droppedPhysicsSeconds;
     private final List<Projectile> projectiles = new ArrayList<>();
     private double turretPower;
     double turretAngle;
     double blocker;
     private double feedTime;
+    private FeedAction lastFeedAction = FeedAction.NONE;
+    private int offeredBalls;
     private int balls;
     private int transferEncoderTicks;
     int shots;
@@ -61,11 +77,23 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     int hits;
 
     SimBiobuzzHardware() {
+        this(Double.parseDouble(System.getProperty("biobuzz.simBatteryVoltage", "13.0")));
+    }
+
+    SimBiobuzzHardware(double voltage) {
+        if (!Double.isFinite(voltage) || voltage <= 0.0) {
+            throw new IllegalArgumentException("Simulated battery voltage must be positive and finite");
+        }
+        battery = register("voltageSensor", new SimVoltageSensor() {
+            @Override public double getVoltage() { return voltage; }
+        });
         SimMecanumConfig config = new SimMecanumConfig();
-        config.frontLeftMotorName = PedroConstants.drivetrainConfig.frontLeftName.get();
-        config.frontRightMotorName = PedroConstants.drivetrainConfig.frontRightName.get();
-        config.backLeftMotorName = PedroConstants.drivetrainConfig.backLeftName.get();
-        config.backRightMotorName = PedroConstants.drivetrainConfig.backRightName.get();
+        // These names describe the wired robot independently of the controller configuration.
+        autoCreateDevices = false;
+        config.frontLeftMotorName = "LFMotor";
+        config.frontRightMotorName = "RFMotor";
+        config.backLeftMotorName = "LBMotor";
+        config.backRightMotorName = "RBMotor";
         config.wheelbase = 16;
         config.trackWidth = 16;
         config.wheelRadius = 1.889765;
@@ -79,17 +107,30 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         config.robotGeometry = new RobotGeometry(BioBuzzConstants.INSTANCE.getRobotWidth(),
                 BioBuzzConstants.INSTANCE.getRobotLength(), 0, 0);
         config.robotModel = SourceType.ROBOT_MECANUM_BASE;
-        config.foresightConfig = PedroConstants.foresightConfig;
+        // Snapshot the existing drivetrain characterization as a plant estimate.
+        // Changes to the follower's controller settings must not change the simulated robot.
+        config.foresightConfig = new ForesightConfig(plant -> {
+            plant.maxAchievableForwardVelocity.set(82.11643127807221);
+            plant.maxAchievableStrafeVelocity.set(66.56272146391163);
+            plant.naturalForwardDeceleration.set(20.09351875966161);
+            plant.naturalStrafeDeceleration.set(51.66804366986948);
+            plant.linearBrakeCoefficients.set(Matrix.diag(0.07517376464816927, 0.03147821428888475));
+            plant.quadraticBrakeCoefficients.set(Matrix.diag(0.002062426834583176, 0.002476571084943919));
+            plant.headingBrakeCoefficients.set(Vector2D.cartesian(0.023593325693593965, 0.011811599300684057));
+        });
 
         drive = register(new SimulatedMecanum(config));
-        register("pinpoint", new SimPinpoint(drive));
-        flywheel = register("ShooterMotor1", motor(6000, 28));
-        intake = register("IntakeMotor", motor(2000));
-        transfer = register("TransferMotor", motor(2000));
+        pinpoint = register("pinpoint", new BiobuzzSimPinpoint(drive));
+        flywheel = register("ShooterMotor1", new SimMotor(6000, 28, battery));
+        intake = register("IntakeMotor", new SimMotor(2000, battery));
+        transfer = register("TransferMotor", new SimMotor(2000, battery));
         nextMotor("ShooterMotor1", flywheel);
         nextMotor("IntakeMotor", intake);
         nextMotor("TransferMotor", transfer);
-        DcMotorImplEx counter = nextMotor(config.frontLeftMotorName, get(DcMotorEx.class, config.frontLeftMotorName));
+        DcMotorImplEx counter = wheel(config.frontLeftMotorName, -1);
+        wheel(config.frontRightMotorName, 1);
+        wheel(config.backLeftMotorName, -1);
+        wheel(config.backRightMotorName, 1);
         // The transfer encoder is wired to the left-front motor port.
         doAnswer(call -> transferEncoderTicks).when(counter).getCurrentPosition();
         register("FlowerIntakeServo", servo());
@@ -113,11 +154,108 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         when(sensor.getMode()).thenReturn(DigitalChannel.Mode.INPUT);
         register("IntakeDistanceSensor", sensor);
 
-        register(new SimHardwareMechanism() {
-            @Override public void update(double seconds) { updateMechanisms(seconds); }
-            @Override public void reset() { resetMechanisms(); }
-        });
-        resetMechanisms();
+        drive.setPosition(TELEOP_START);
+        blocker = 0.24;
+        balls = CAPACITY;
+        pinpoint.update();
+    }
+
+    void prepareOpMode(boolean autonomous) {
+        pinpoint.allowAutoPlacement(autonomous);
+        if (autonomous) {
+            balls = CAPACITY;
+            offeredBalls = 0;
+        }
+        shots = movingShots = hits = 0;
+        droppedPhysicsSeconds = 0;
+    }
+
+    @Override public void reset() {
+        MotionVector fieldPose = drive.getPosition();
+        super.reset();
+        drive.setPosition(fieldPose);
+        for (Wheel wheel : wheels) {
+            wheel.physical.reset();
+            wheel.direction = DcMotorSimple.Direction.FORWARD;
+        }
+        turretPower = 0;
+        feedTime = 0;
+        lastFeedAction = FeedAction.NONE;
+        lastUpdateNanos = 0;
+        deltaTime = 0;
+        pinpoint.allowAutoPlacement(false);
+        pinpoint.update();
+    }
+
+    @Override public double getVoltage() { return battery.getVoltage(); }
+
+    void offerIntakeBall() {
+        offeredBalls++;
+    }
+
+    @Override public void update() {
+        updateAt(System.nanoTime());
+    }
+
+    void updateAt(long now) {
+        double elapsed = lastUpdateNanos == 0 ? 0 : (now - lastUpdateNanos) * 1e-9;
+        lastUpdateNanos = now;
+        deltaTime = Math.min(elapsed, MAX_CATCH_UP_SECONDS);
+        droppedPhysicsSeconds += elapsed - deltaTime;
+        advancePhysics(deltaTime);
+        Logger.recordOutput("Biobuzz/Dropped physics time (seconds)", droppedPhysicsSeconds);
+        Logger.recordOutput("Biobuzz/Battery voltage", getVoltage());
+    }
+
+    @Override public double getDeltaTime() { return deltaTime; }
+
+    void advancePhysics(double seconds) {
+        if (!Double.isFinite(seconds) || seconds < 0) {
+            throw new IllegalArgumentException("Physics duration must be nonnegative and finite");
+        }
+        int steps = Math.max(1, (int) Math.ceil(seconds / MAX_PHYSICS_STEP_SECONDS));
+        double step = seconds / steps;
+        for (int i = 0; i < steps; i++) {
+            flywheel.update(step);
+            intake.update(step);
+            transfer.update(step);
+            drive.update(step);
+            updateMechanisms(step);
+        }
+    }
+
+    private DcMotorImplEx wheel(String name, int mountingSign) {
+        SimDrivetrainMotor physical = get(SimDrivetrainMotor.class, name);
+        Wheel wheel = new Wheel(physical, mountingSign);
+        wheels.add(wheel);
+        DcMotorImplEx controller = nextMotor(name, physical);
+        doAnswer(call -> {
+            wheel.direction = call.getArgument(0);
+            return null;
+        }).when(controller).setDirection(any(DcMotorSimple.Direction.class));
+        doAnswer(call -> wheel.direction).when(controller).getDirection();
+        doAnswer(call -> {
+            physical.setPower((double) call.getArgument(0) * wheel.motorSign());
+            return null;
+        }).when(controller).setPower(anyDouble());
+        doAnswer(call -> physical.getPower() * wheel.motorSign()).when(controller).getPower();
+        register(name, controller);
+        return controller;
+    }
+
+    private static final class Wheel {
+        final SimDrivetrainMotor physical;
+        final int mountingSign;
+        DcMotorSimple.Direction direction = DcMotorSimple.Direction.FORWARD;
+
+        Wheel(SimDrivetrainMotor physical, int mountingSign) {
+            this.physical = physical;
+            this.mountingSign = mountingSign;
+        }
+
+        int motorSign() {
+            return direction == DcMotorSimple.Direction.REVERSE ? -mountingSign : mountingSign;
+        }
     }
 
     private DcMotorImplEx nextMotor(String name, DcMotorEx motor) {
@@ -149,42 +287,55 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         return encoder;
     }
 
-    private void resetMechanisms() {
-        drive.setPosition(TELEOP_START);
-        turretPower = 0;
-        turretAngle = 0;
-        blocker = 0.24;
-        feedTime = 0;
-        balls = CAPACITY;
-        transferEncoderTicks = 0;
-        shots = movingShots = hits = 0;
-        projectiles.clear();
-    }
-
     private void updateMechanisms(double seconds) {
         turretAngle += turretPower * 4.5 * seconds;
-        boolean feeds = intake.getPower() > 0.2 && transfer.getPower() > 0.2;
-        if (!feeds) {
+        updateProjectiles(seconds);
+        FeedAction action = feedAction();
+        if (action != lastFeedAction || action == FeedAction.NONE) {
             feedTime = 0;
-        } else {
+            lastFeedAction = action;
+        }
+        if (action != FeedAction.NONE) {
             feedTime += seconds;
-            if (blocker > 0.35 && balls > 0 && flywheel.getRPM() > 1400 && feedTime >= 0.20) {
-                balls--;
+            if (feedTime >= action.seconds) {
                 feedTime = 0;
-                launch();
-            } else if (blocker <= 0.35 && balls < CAPACITY && feedTime >= 0.35) {
-                balls++;
-                transferEncoderTicks += 8192 / 3;
-                feedTime = 0;
+                if (action == FeedAction.COLLECT) {
+                    offeredBalls--;
+                    balls++;
+                    transferEncoderTicks += 8192 / 3;
+                } else {
+                    balls--;
+                    if (action == FeedAction.SHOOT) launch();
+                    if (action == FeedAction.EJECT) transferEncoderTicks -= 8192 / 3;
+                }
             }
         }
-        updateProjectiles(seconds);
+        logProjectiles();
         Logger.recordOutput("Biobuzz/Balls loaded", balls);
         Logger.recordOutput("Biobuzz/Turret angle (degrees)", Math.toDegrees(turretAngle));
         Logger.recordOutput("Biobuzz/Flywheel RPM", flywheel.getRPM());
         Logger.recordOutput("Biobuzz/Shots", shots);
         Logger.recordOutput("Biobuzz/Moving shots", movingShots);
         Logger.recordOutput("Biobuzz/Hive hits", hits);
+    }
+
+    private FeedAction feedAction() {
+        double intakePower = intake.getPower();
+        double transferPower = transfer.getPower();
+        if (intakePower < -0.2 && transferPower < -0.2 && balls > 0) return FeedAction.EJECT;
+        if (intakePower <= 0.2 || transferPower <= 0.2) return FeedAction.NONE;
+        if (blocker > 0.35) {
+            return balls > 0 && flywheel.getRPM() > 1400 ? FeedAction.SHOOT : FeedAction.NONE;
+        }
+        return offeredBalls > 0 && balls < CAPACITY ? FeedAction.COLLECT : FeedAction.NONE;
+    }
+
+    private enum FeedAction {
+        NONE(0), SHOOT(0.20), COLLECT(0.35), EJECT(0.35);
+
+        final double seconds;
+
+        FeedAction(double seconds) { this.seconds = seconds; }
     }
 
     private void launch() {
@@ -194,8 +345,9 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         double offsetY = TURRET_OFFSET * Math.sin(pose.theta);
         // The turret encoder measures positive angles clockwise relative to the robot.
         double bearing = pose.theta - turretAngle;
-        double vx = velocity.x - velocity.theta * offsetY + PROJECTILE_SPEED * Math.cos(bearing);
-        double vy = velocity.y + velocity.theta * offsetX + PROJECTILE_SPEED * Math.sin(bearing);
+        double launchSpeed = PROJECTILE_SPEED * flywheel.getRPM() / REFERENCE_SHOT_RPM;
+        double vx = velocity.x - velocity.theta * offsetY + launchSpeed * Math.cos(bearing);
+        double vy = velocity.y + velocity.theta * offsetX + launchSpeed * Math.sin(bearing);
         projectiles.add(new Projectile(pose.x + offsetX, pose.y + offsetY, vx, vy));
         shots++;
         if (Math.hypot(velocity.x, velocity.y) > 1 || Math.abs(velocity.theta) > 0.1) movingShots++;
@@ -216,6 +368,9 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             }
             if (ball.age >= 2) iterator.remove();
         }
+    }
+
+    private void logProjectiles() {
         Pose2d[] poses = new Pose2d[projectiles.size()];
         for (int i = 0; i < poses.length; i++) {
             Projectile ball = projectiles.get(i);

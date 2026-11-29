@@ -1822,8 +1822,9 @@ the Gradle run.
 
 FTCodeSim runs the competition `Auto` and `Teleop` classes with simulated
 mecanum drive, Pinpoint, intake, transfer, turret and flywheel. The desktop
-run uses the SDK/Pedro path with Java projection. Hub diagnostics and the
-Android Blaze backend require robot hardware.
+run uses SDK motor I/O and builds Rust projection through desktop JNI by
+default. Use `-PsimRustProjection=false` to build without desktop JNI. Hub
+diagnostics and Android Blaze I/O require robot hardware.
 
 - **Biobuzz Auto**. Click **INIT**, choose Blue with **Q** or Red with **E**,
   select **HiveUp** or **HiveDown** with the arrow keys, and confirm with
@@ -1832,7 +1833,8 @@ Android Blaze backend require robot hardware.
 - **Biobuzz Teleop**. Select an alliance during INIT if you are starting
   without an auto. Drive with **W/A/S/D** and turn with **U/O**. Press **R** to
   enable auto-aim and spin up, then press **F** to shoot while driving. Press
-  **Semicolon** to run auto intake, **T** to switch HIVE, **G** to disable auto-aim,
+  **Semicolon** to run auto intake, **B** to present a test ball to the intake,
+  **T** to switch HIVE, **G** to disable auto-aim,
   and **H** to stop the flywheel. With two controllers, gamepad 1 drives and
   gamepad 2 uses Triangle/Y to aim and Cross/A to shoot.
 
@@ -1847,12 +1849,19 @@ server on `localhost:5800` after INIT. Use `-PsimAutoScope` to let FTCodeSim
 configure and open an installed AdvantageScope. RLOG recordings go to
 `TeamCode/sim-logs/`. Look under `Biobuzz` for turret angle, flywheel RPM,
 shot count, shots while moving, HIVE hits, and projectile poses. The desktop
-model estimates ball pickup and horizontal flight. The simulator enables
-moving-shot compensation. A physical robot needs a measured projectile speed
-before enabling it through the existing `Shooter` settings.
+model estimates ball pickup and horizontal flight. A new Auto starts with
+three preloaded balls. The model preserves unspent balls across STOP and
+consumes only the test balls you present with **B**. The default launch keeps
+the deployed `Shooter` settings. Add `-PsimMovingShot` to try compensation
+with an estimated projectile speed, or `-PsimBatteryVoltage=12.3` to exercise
+a different supply voltage.
 
 Run the automated simulation checks without opening the Driver Station with
 
 ```bat
 .\gradlew.bat :TeamCode:testDebugUnitTest --tests "*Simulate"
 ```
+
+See [simulator fidelity and robot validation](doc/simulator-validation.md)
+for the checks covered by the desktop suite and how to compare a measured
+Control Hub acceleration run against the model.

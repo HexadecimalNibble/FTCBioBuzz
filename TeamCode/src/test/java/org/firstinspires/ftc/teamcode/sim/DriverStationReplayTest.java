@@ -1,6 +1,8 @@
 package org.firstinspires.ftc.teamcode.sim;
 
 import org.codeblooded.ftcodesim.simulator.FTCodeSim;
+import org.psilynx.psikit.core.LogTable;
+import org.psilynx.psikit.core.rlog.RLOGEncoder;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -19,13 +21,23 @@ import static org.junit.Assume.assumeTrue;
 public final class DriverStationReplayTest {
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
 
-    @Test public void opensNewestNonemptyAutoRecording() throws Exception {
+    @Test public void opensNewestAutoRecordingThatActuallyStarted() throws Exception {
         Path logs = temporary.newFolder().toPath();
-        Files.write(logs.resolve("AutonomousMode_log_20261127_110000_000.rlog"), new byte[] {1});
-        Path latest = Files.write(logs.resolve("AutonomousMode_log_20261127_120000_000.rlog"), new byte[] {1});
-        Files.write(logs.resolve("TeleopMode_log_20261127_130000_000.rlog"), new byte[] {1});
+        writeRun(logs.resolve("AutonomousMode_log_20261127_110000_000.rlog"), true);
+        Path latest = logs.resolve("AutonomousMode_log_20261127_120000_000.rlog");
+        writeRun(latest, true);
+        writeRun(logs.resolve("TeleopMode_log_20261127_130000_000.rlog"), true);
+        writeRun(logs.resolve("AutonomousMode_log_20261127_133000_000.rlog"), false);
         Files.createFile(logs.resolve("AutonomousMode_log_20261127_140000_000.rlog"));
         assertEquals(latest, AutoRecordings.latest(logs).get());
+    }
+
+    private static void writeRun(Path log, boolean started) throws Exception {
+        RLOGEncoder encoder = new RLOGEncoder();
+        LogTable first = new LogTable(0);
+        first.put("RealOutputs/OpModeControls/isStarted", started);
+        encoder.encodeTable(first, true);
+        Files.write(log, encoder.getOutput().array());
     }
 
     @Test public void noRecordingsYet() throws Exception {

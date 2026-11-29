@@ -21,6 +21,7 @@ class Intake : Mechanism {
 
   fun stopIntake() {
     intakeMotor.throttle = 0.0
+    intakeMotor.update()
   }
 
   fun intakeMotorOverCurrent(): Boolean {

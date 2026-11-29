@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.opmodes
 
 import NewCommandGamepad
 import com.pedropathing.follower.ManualDrive
+import com.pedropathing.ivy.Scheduler
 import com.pedropathing.ivy.commands.Commands.instant
 import com.pedropathing.math.Pose
 import dev.nextftc.robot.opmode.BulkReadHook
@@ -49,17 +50,13 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
   init {
     // Set telemetry display format to HTML for cooler setup menu
     telemetry.setDisplayFormat(Telemetry.DisplayFormat.HTML)
+    RobotData.pose?.let { follower.setPose(it) }
   }
 
   fun checkAndSetAllianceColor() {
     // If options pressed at any time, reset alliance info
     if (gamepad1.options) {
       RobotData.allianceColor = null
-    }
-
-    if (RobotData.pose != null) {
-      println("Setting saved pose: ${RobotData.pose}")
-      follower.setPose(RobotData.pose)
     }
 
     // Set alliance color if not previously set
@@ -79,10 +76,9 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
       fastTeleop?.close()
     } finally {
       try {
-        if (fastTeleop != null) {
-          robot.shooter.nativeTeleop = null
-          robot.shooter.stopShooter()
-        }
+        follower.stop()
+        follower.drivetrain.stop()
+        robot.finishOpMode()
       } finally {
         PedroConstants.endBlaze(follower)
       }
@@ -161,7 +157,8 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
 
     // endregion * Driver *
     // region * Shooter *
-    shooterController.cross.and(driverController.share.negate().and(driverController.options.negate())).onTrue(robot.autoShoot())
+    val shootCommand = robot.autoShoot()
+    shooterController.cross.and(driverController.share.negate().and(driverController.options.negate())).onTrue(shootCommand)
 
     // region Turret
     shooterController.options.and(shooterController.leftTrigger.isOver(0.2)).onTrue(instant {
@@ -191,10 +188,12 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
 
     shooterController.square.onTrue(instant {
       robot.shooter.autoAlign = false
-      robot.stopAutoShoot()
+      Scheduler.cancel(shootCommand)
     })
 
     shooterController.circle.onTrue(instant {
+      robot.shooter.autoAlign = false
+      Scheduler.cancel(shootCommand)
       robot.shooter.stopShooter()
     })
 

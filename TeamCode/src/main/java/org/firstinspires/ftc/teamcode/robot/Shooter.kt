@@ -293,8 +293,19 @@ class Shooter : Mechanism {
     shooterPIDOn = false
     val fast = nativeTeleop
     if (fast != null) fast.shooterTarget(0.0, 0.0, 0.0, 0.0)
-    else shooterMotor1.throttle = 0.0
-//    shooterMotor2.throttle = 0.0
+    else {
+      shooterMotor1.throttle = 0.0
+      shooterMotor1.update()
+    }
+  }
+
+  fun stopControl() {
+    nativeTeleop = null
+    turretPIDOn = false
+    autoAlign = false
+    stopShooter()
+    leftTurretServo.power = 0.0
+    rightTurretServo.power = 0.0
   }
 
   fun setShooterVelocity(velocity: AngularVelocity) {

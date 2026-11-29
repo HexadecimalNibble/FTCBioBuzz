@@ -14,7 +14,9 @@ import org.firstinspires.ftc.teamcode.RobotData;
 import org.firstinspires.ftc.teamcode.opmodes.Auto;
 import org.firstinspires.ftc.teamcode.opmodes.RobotAuto;
 import org.firstinspires.ftc.teamcode.opmodes.Teleop;
+import org.firstinspires.ftc.teamcode.pathing.RustPaths;
 import org.firstinspires.ftc.teamcode.robot.Shooter;
+import org.ftcbiobuzz.pedro.PedroNativeLibrary;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -38,11 +40,9 @@ public final class Simulate {
     private double previousProjectileSpeed;
 
     @Before
-    public void enableSimulation() {
+    public void resetRobotState() {
         previousMovingShots = Shooter.shootOnMoveEnabled;
         previousProjectileSpeed = Shooter.projectileHorizontalSpeedInPerSec;
-        Shooter.shootOnMoveEnabled = true;
-        Shooter.projectileHorizontalSpeedInPerSec = SimBiobuzzHardware.PROJECTILE_SPEED;
         RobotData.INSTANCE.setPose(null);
         RobotData.INSTANCE.setAllianceColor(null);
         RobotData.INSTANCE.setAuto(null);
@@ -61,6 +61,8 @@ public final class Simulate {
     @Test
     public void driverStation() throws Exception {
         assumeTrue("Enable with -PinteractiveSim", Boolean.getBoolean("biobuzz.interactiveSim"));
+        if (Boolean.getBoolean("biobuzz.requireRustProjection")) requireNativeProjection();
+        if (Boolean.getBoolean("biobuzz.simMovingShot")) enableMovingShotScenario();
         String previousClasspath = useTestClasspath();
         try {
             SimConfig config = new SimConfig();
@@ -72,6 +74,22 @@ public final class Simulate {
         } finally {
             System.setProperty("java.class.path", previousClasspath);
         }
+    }
+
+    @Test public void selectedNativeProjectionActuallyLoads() {
+        assumeTrue(Boolean.getBoolean("biobuzz.requireRustProjection"));
+        requireNativeProjection();
+    }
+
+    private static void requireNativeProjection() {
+        PedroNativeLibrary.load();
+        assertTrue("The requested Rust backend must not fall back to Java",
+                RustPaths.usesRust(RustPaths.curve(new Pose(0, 0), new Pose(10, 10), new Pose(20, 0))));
+    }
+
+    private static void enableMovingShotScenario() {
+        Shooter.shootOnMoveEnabled = true;
+        Shooter.projectileHorizontalSpeedInPerSec = SimBiobuzzHardware.PROJECTILE_SPEED;
     }
 
     @Test
@@ -115,6 +133,7 @@ public final class Simulate {
 
     @Test(timeout = 15000)
     public void teleopFiresWhileDrivingWithVelocityCompensation() throws Exception {
+        enableMovingShotScenario();
         startMode(new SimNextOpMode.TeleopMode());
         Gamepad alliance = new Gamepad();
         alliance.right_bumper = true;
@@ -123,7 +142,6 @@ public final class Simulate {
         SimNextOpMode.Keyboard keyboard = new SimNextOpMode.Keyboard();
         mode.gamepad1.fromByteArray(keyboard.getByteArray(Collections.singleton(Keys.R)));
         tick();
-        mode.gamepad2.triangle = false;
         mode.gamepad1.fromByteArray(keyboard.getByteArray(Collections.emptySet()));
         Shooter shooter = mode.robot.getShooter();
         runUntil(() -> hardware.flywheel.getRPM() > 1400 && Math.abs(hardware.turretAngle
@@ -141,28 +159,92 @@ public final class Simulate {
         mode.gamepad1.fromByteArray(keyboard.getByteArray(Collections.singleton(Keys.F)));
         mode.gamepad1.left_stick_x = -0.22f;
         tick();
-        mode.gamepad2.cross = false;
         mode.gamepad1.fromByteArray(keyboard.getByteArray(Collections.emptySet()));
         mode.gamepad1.left_stick_x = -0.22f;
         runUntil(() -> hardware.movingShots >= 2, 2500);
         runUntil(() -> hardware.hits > 0, 1500);
     }
 
+    @Test(timeout = 10000)
+    public void reselectingAutonomousReplacesPreparedRoute() {
+        startMode(new SimNextOpMode.AutonomousMode());
+        selectAuto(RobotAuto.HiveUp, true);
+        Gamepad reset = new Gamepad();
+        reset.start = true; // SDK alias for options.
+        press(reset);
+        selectAuto(RobotAuto.HiveDown, false);
+
+        Auto autonomous = (Auto) mode.mode;
+        assertEquals(RobotAuto.HiveDown, RobotData.INSTANCE.getAuto());
+        assertEquals(30.0, autonomous.getFollower().pose().x(), 0.01);
+        assertEquals(133.0, autonomous.getFollower().pose().y(), 0.01);
+    }
+
+    @Test(timeout = 10000)
+    public void stoppingTeleopZerosOutputsWithoutSimulatorReset() throws Exception {
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        mode.gamepad1.left_stick_y = -0.5f;
+        mode.gamepad2.dpad_up = true; // Manual flywheel setpoint.
+        mode.gamepad2.cross = true;
+        runUntil(() -> hardware.intake.getPower() > 0 && hardware.flywheel.getPower() > 0, 1500);
+        mode.stop();
+
+        assertEquals(0.0, hardware.intake.getPower(), 0.0);
+        assertEquals(0.0, hardware.transfer.getPower(), 0.0);
+        assertEquals(0.0, hardware.flywheel.getPower(), 0.0);
+        assertEquals(0.24, hardware.blocker, 0.0);
+        for (String motor : new String[] {"LFMotor", "RFMotor", "LBMotor", "RBMotor"}) {
+            assertEquals(motor, 0.0, hardware.get(com.qualcomm.robotcore.hardware.DcMotorEx.class, motor).getPower(), 0.0);
+        }
+        mode = null;
+    }
+
+    @Test(timeout = 10000)
+    public void canceledShotCanBeRestartedImmediately() throws Exception {
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        mode.gamepad2.cross = true;
+        runUntil(() -> hardware.intake.getPower() > 0, 500);
+        mode.gamepad2.cross = false;
+        mode.gamepad2.square = true;
+        tick();
+        assertEquals(0.0, hardware.intake.getPower(), 0.0);
+        assertEquals(0.24, hardware.blocker, 0.0);
+
+        mode.gamepad2.square = false;
+        mode.gamepad2.cross = true;
+        runUntil(() -> hardware.intake.getPower() > 0, 350);
+        assertEquals(0.43, hardware.blocker, 0.0);
+    }
+
+    @Test(timeout = 15000)
+    public void autoStopDuringFeedingLeavesOutputsNeutral() throws Exception {
+        startMode(new SimNextOpMode.AutonomousMode());
+        selectAuto(RobotAuto.HiveUp, false);
+        mode.start();
+        runUntil(() -> hardware.intake.getPower() > 0 && hardware.flywheel.getPower() > 0, 5000);
+        mode.stop();
+        assertEquals(0.0, hardware.intake.getPower(), 0.0);
+        assertEquals(0.0, hardware.transfer.getPower(), 0.0);
+        assertEquals(0.0, hardware.flywheel.getPower(), 0.0);
+        assertEquals(0.24, hardware.blocker, 0.0);
+        mode = null;
+    }
+
+    @Test(timeout = 10000)
+    public void autoStartWithoutSelectionDoesNotActuate() throws Exception {
+        startMode(new SimNextOpMode.AutonomousMode());
+        mode.start();
+        tick();
+        assertEquals(0.0, hardware.intake.getPower(), 0.0);
+        assertEquals(0.0, hardware.flywheel.getPower(), 0.0);
+        assertEquals(0.0, hardware.drive.getVelocity().magnitude(), 0.0);
+    }
+
     private void runAuto(RobotAuto auto, boolean blue) throws Exception {
         startMode(new SimNextOpMode.AutonomousMode());
-        Gamepad selection = new Gamepad();
-        selection.left_bumper = blue;
-        selection.right_bumper = !blue;
-        press(selection);
-        if (auto == RobotAuto.HiveDown) {
-            Gamepad down = new Gamepad();
-            down.dpad_down = true;
-            press(down);
-        }
-        Gamepad confirm = new Gamepad();
-        confirm.a = true;
-        press(confirm);
-        mode.init_loop();
+        selectAuto(auto, blue);
         assertEquals(auto, RobotData.INSTANCE.getAuto());
         MotionVector start = hardware.drive.getPosition();
         Auto autonomous = (Auto) mode.mode;
@@ -176,16 +258,32 @@ public final class Simulate {
         } catch (AssertionError e) {
             throw new AssertionError(autonomous.getFollower().debug().toString(), e);
         }
-        if (auto == RobotAuto.HiveUp) {
-            Pose parked = autonomous.getFollower().pose();
-            double targetX = blue ? 128.5 : 13.0;
-            double targetY = blue ? 45.5 : 96.0;
-            assertTrue("HiveUp should finish near its park target",
-                    Math.hypot(parked.x() - targetX, parked.y() - targetY) < 4);
-        }
+        Pose parked = autonomous.getFollower().pose();
+        double redTargetX = auto == RobotAuto.HiveUp ? 13.0 : 10.0;
+        double redTargetY = auto == RobotAuto.HiveUp ? 96.0 : 95.0;
+        double targetX = blue ? 141.5 - redTargetX : redTargetX;
+        double targetY = blue ? 141.5 - redTargetY : redTargetY;
+        assertTrue(auto + " should finish near its " + (blue ? "blue" : "red") + " park target: " + parked,
+                Math.hypot(parked.x() - targetX, parked.y() - targetY) < 4);
         mode.stop();
         hardware.reset();
         mode = null;
+    }
+
+    private void selectAuto(RobotAuto auto, boolean blue) {
+        Gamepad selection = new Gamepad();
+        selection.left_bumper = blue;
+        selection.right_bumper = !blue;
+        press(selection);
+        if (auto == RobotAuto.HiveDown) {
+            Gamepad down = new Gamepad();
+            down.dpad_down = true;
+            press(down);
+        }
+        Gamepad confirm = new Gamepad();
+        confirm.a = true;
+        press(confirm);
+        mode.init_loop();
     }
 
     private void startMode(SimNextOpMode next) {

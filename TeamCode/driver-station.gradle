@@ -13,6 +13,12 @@ def simulatorDistribution = configurations.create('simulatorDistribution') {
 }
 dependencies.add(simulatorDistribution.name, "${simulator}@aar")
 
+def replayDecoder = configurations.create('simulatorReplayDecoder') {
+    canBeConsumed = false
+    transitive = false
+}
+dependencies.add(replayDecoder.name, 'org.psilynx.psikit:core:0.2.0@jar')
+
 def stationAsset = 'assets/DriverStationWindow-all.jar'
 def stockStation = layout.buildDirectory.file("intermediates/simulator/${stationAsset}")
 def extractStation = tasks.register('extractSimulatorDriverStation') {
@@ -37,7 +43,7 @@ def extractStation = tasks.register('extractSimulatorDriverStation') {
 def compileStation = tasks.register('compileSimulatorDriverStation', JavaCompile) {
     dependsOn(extractStation)
     source = fileTree('src/driverStation/java')
-    classpath = files(stockStation)
+    classpath = files(stockStation, replayDecoder)
     destinationDirectory = layout.buildDirectory.dir('intermediates/simulator/driverStationClasses')
     options.release = 17
 }
@@ -57,6 +63,9 @@ if (providers.gradleProperty('interactiveSim').isPresent()) {
         archiveFileName = 'DriverStationWindow-all.jar'
         manifest.attributes('Main-Class': launcher)
         from({ zipTree(stockStation.get().asFile) }) {
+            exclude('META-INF/MANIFEST.MF')
+        }
+        from({ zipTree(replayDecoder.singleFile) }) {
             exclude('META-INF/MANIFEST.MF')
         }
         from(compileStation.flatMap { it.destinationDirectory })

@@ -54,6 +54,14 @@ dependencies {
 tasks.withType<Test>().configureEach {
   systemProperty("biobuzz.interactiveSim", providers.gradleProperty("interactiveSim").isPresent)
   systemProperty("biobuzz.simAutoScope", providers.gradleProperty("simAutoScope").isPresent)
+  systemProperty("biobuzz.simMovingShot", providers.gradleProperty("simMovingShot").isPresent)
+  systemProperty("biobuzz.simBatteryVoltage", providers.gradleProperty("simBatteryVoltage").getOrElse("13.0"))
+  systemProperty("biobuzz.exportDriveTrace", providers.gradleProperty("exportSimDriveTrace").isPresent)
+  if (providers.gradleProperty("exportSimDriveTrace").isPresent) {
+    val traceDirectory = layout.buildDirectory.dir("sim-calibration")
+    systemProperty("biobuzz.driveTraceDirectory", traceDirectory.get().asFile.absolutePath)
+    outputs.dir(traceDirectory)
+  }
   testLogging.showStandardStreams = providers.gradleProperty("interactiveSim").isPresent
 }
 

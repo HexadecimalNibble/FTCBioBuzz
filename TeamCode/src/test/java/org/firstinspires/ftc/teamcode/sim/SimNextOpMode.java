@@ -40,12 +40,16 @@ public abstract class SimNextOpMode extends OpMode {
     NextOpMode mode;
     private List<OpModeHook> hooks = Collections.emptyList();
     private boolean started;
+    private boolean supplyKeyHeld;
 
     protected abstract NextOpMode create(BiobuzzRobot robot);
 
     @Override
     @SuppressWarnings("unchecked")
     public final void init() {
+        if (hardwareMap instanceof SimBiobuzzHardware) {
+            ((SimBiobuzzHardware) hardwareMap).prepareOpMode(this instanceof AutonomousMode);
+        }
         FtcEventLoop eventLoop = mock(FtcEventLoop.class);
         OpModeManagerImpl manager = mock(OpModeManagerImpl.class);
         when(eventLoop.getOpModeManager()).thenReturn(manager);
@@ -83,6 +87,9 @@ public abstract class SimNextOpMode extends OpMode {
     @Override
     public final void start() {
         try {
+            if (hardwareMap instanceof SimBiobuzzHardware) {
+                ((SimBiobuzzHardware) hardwareMap).pinpoint.allowAutoPlacement(false);
+            }
             hooks.forEach(OpModeHook::beforeStart);
             mode.start();
             started = true;
@@ -97,20 +104,48 @@ public abstract class SimNextOpMode extends OpMode {
     public final void loop() {
         try {
             hooks.forEach(OpModeHook::beforePeriodic);
-            if (mode instanceof Teleop) {
-                Set<Integer> keys = shooterKeys;
-                gamepad2.triangle |= keys.contains(Keys.R);
-                gamepad2.cross |= keys.contains(Keys.F);
-                gamepad2.square |= keys.contains(Keys.G) || keys.contains(Keys.H);
-                gamepad2.circle |= keys.contains(Keys.H);
-                gamepad2.touchpad |= keys.contains(Keys.T);
+            Set<Integer> keys = shooterKeys;
+            boolean supplyPressed = keys.contains(Keys.B);
+            if (supplyPressed && !supplyKeyHeld && hardwareMap instanceof SimBiobuzzHardware) {
+                ((SimBiobuzzHardware) hardwareMap).offerIntakeBall();
             }
-            mode.periodic();
-            hooks.forEach(OpModeHook::afterPeriodic);
+            supplyKeyHeld = supplyPressed;
+            if (mode instanceof Teleop) {
+                loopTeleop(keys);
+            } else {
+                runPeriodic();
+            }
         } catch (RuntimeException | Error e) {
             stop();
             throw e;
         }
+    }
+
+    private void loopTeleop(Set<Integer> keys) {
+        boolean triangle = gamepad2.triangle;
+        boolean cross = gamepad2.cross;
+        boolean square = gamepad2.square;
+        boolean circle = gamepad2.circle;
+        boolean touchpad = gamepad2.touchpad;
+        gamepad2.triangle = triangle || keys.contains(Keys.R);
+        gamepad2.cross = cross || keys.contains(Keys.F);
+        gamepad2.square = square || keys.contains(Keys.G) || keys.contains(Keys.H);
+        gamepad2.circle = circle || keys.contains(Keys.H);
+        gamepad2.touchpad = touchpad || keys.contains(Keys.T);
+        try {
+            runPeriodic();
+        } finally {
+            gamepad2.triangle = triangle;
+            gamepad2.cross = cross;
+            gamepad2.square = square;
+            gamepad2.circle = circle;
+            gamepad2.touchpad = touchpad;
+        }
+    }
+
+    private void runPeriodic() {
+        mode.periodic();
+        hooks.forEach(OpModeHook::afterPeriodic);
     }
 
     @Override

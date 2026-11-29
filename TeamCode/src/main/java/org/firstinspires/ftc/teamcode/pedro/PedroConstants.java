@@ -105,23 +105,12 @@ public class PedroConstants {
     if (onRobotController) {
       PedroNativeLibrary.setInstalledDirectory(h.appContext.getApplicationInfo().nativeLibraryDir);
     }
-    PinpointLocalizer localizer = fastTeleop && onRobotController ? new FastPinpointLocalizer(h, pinpointConfig)
-        : timing == null
-        ? new PinpointLocalizer(h, pinpointConfig)
-        : new PinpointLocalizer(h, pinpointConfig) {
-            @Override public void update() {
-              if (!timing.active()) {
-                super.update();
-                return;
-              }
-              long start = System.nanoTime();
-              super.update();
-              timing.pinpoint(System.nanoTime() - start);
-            }
-          };
+    CheckedPinpointLocalizer localizer = fastTeleop && onRobotController
+        ? new FastPinpointLocalizer(h, pinpointConfig)
+        : new CheckedPinpointLocalizer(h, pinpointConfig, timing);
     Mecanum drive = allowBlaze && onRobotController && BuildConfig.PEDRO_BLAZE
-        ? new BlazeMecanum(h, drivetrainConfig, timing)
-        : timing == null ? new Mecanum(h, drivetrainConfig) : new TimedMecanum(h, drivetrainConfig, timing);
+        ? new BlazeMecanum(h, drivetrainConfig, timing, localizer)
+        : new TimedMecanum(h, drivetrainConfig, timing, localizer);
     return new Follower(localizer, drive, new Foresight(foresightConfig));
   }
 

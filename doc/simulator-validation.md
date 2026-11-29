@@ -36,6 +36,11 @@ therefore move the reported pose away from the simulated physical pose.
 The same competition cleanup runs after a normal STOP or an exception. The
 desktop tests inject a Pinpoint read failure with actuators already powered
 and check the outputs before the simulator resets hardware.
+The SDK can report a bad read while returning the previous measurement. The
+robot brakes the drivetrain as soon as a sample is rejected and resumes
+driving on a fresh sample. If SDK reads remain invalid for 100 ms, the OpMode
+stops and shuts down its mechanisms. Desktop tests cover both the pause and
+recovery in Teleop and an autonomous shutdown on sustained rejection.
 
 The simulator exercises the SDK backend. Android Blaze transactions, actual
 radio input, servo behavior, ball pickup and flywheel load remain physical

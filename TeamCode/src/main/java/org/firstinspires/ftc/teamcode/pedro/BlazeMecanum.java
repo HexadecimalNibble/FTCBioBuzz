@@ -48,8 +48,9 @@ final class BlazeMecanum extends TimedMecanum {
     }
     private boolean active;
 
-    BlazeMecanum(HardwareMap hardwareMap, MecanumConfig config, ParkTiming timing) {
-        super(hardwareMap, config, timing);
+    BlazeMecanum(HardwareMap hardwareMap, MecanumConfig config, ParkTiming timing,
+                 CheckedPinpointLocalizer localizer) {
+        super(hardwareMap, config, timing, localizer);
         this.hardwareMap = hardwareMap;
         String[] names = {config.frontLeftName.get(), config.frontRightName.get(),
                 config.backLeftName.get(), config.backRightName.get()};

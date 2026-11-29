@@ -324,8 +324,7 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
       (gamepad1.left_trigger -gamepad1.right_trigger).toDouble(), // Turn
       heading
     )
-    if (fast != null && !fast.poseIsFresh()) follower.manual(0.0, 0.0, 0.0)
-    else follower.manual(powers)
+    follower.manual(powers)
     follower.update()
     longestSubmission = maxOf(longestSubmission, System.nanoTime() - submittedAt)
     driveUpdates++

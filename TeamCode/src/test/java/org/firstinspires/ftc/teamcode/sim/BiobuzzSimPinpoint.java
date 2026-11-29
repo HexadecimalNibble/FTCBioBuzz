@@ -31,6 +31,7 @@ final class BiobuzzSimPinpoint extends SimPinpoint {
     private double errorX;
     private double errorY;
     private boolean failReads;
+    private boolean rejectReads;
 
     BiobuzzSimPinpoint(SimulatedDrivetrain drivetrain) {
         super(drivetrain);
@@ -42,6 +43,14 @@ final class BiobuzzSimPinpoint extends SimPinpoint {
 
     void failReads() {
         failReads = true;
+    }
+
+    void rejectReads(boolean reject) {
+        rejectReads = reject;
+    }
+
+    @Override public DeviceStatus getDeviceStatus() {
+        return rejectReads ? DeviceStatus.FAULT_BAD_READ : DeviceStatus.READY;
     }
 
     @Override public void setOffsets(double xOffset, double yOffset, DistanceUnit unit) {
@@ -65,6 +74,7 @@ final class BiobuzzSimPinpoint extends SimPinpoint {
 
     @Override public void update() {
         if (failReads) throw new IllegalStateException("Simulated Pinpoint read failure");
+        if (rejectReads) return; // The FTC SDK reports the bad read and retains its latest data.
         super.update();
         Pose2D ground = super.getPosition();
         double heading = super.getHeading(UnnormalizedAngleUnit.RADIANS);

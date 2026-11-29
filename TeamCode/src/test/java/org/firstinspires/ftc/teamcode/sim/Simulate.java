@@ -215,6 +215,23 @@ public final class Simulate {
         mode = null;
     }
 
+    @Test(timeout = 10000)
+    public void sdkBadReadStopsTeleopDriveAndAllowsRecovery() throws Exception {
+        startMode(new SimNextOpMode.TeleopMode());
+        runTeleopWithDriveAndShooterActive();
+        Teleop teleop = (Teleop) mode.mode;
+        Pose beforeFault = teleop.getFollower().pose();
+        hardware.pinpoint.rejectReads(true);
+        mode.loop();
+        assertDriveNeutral();
+        assertEquals(beforeFault.x(), teleop.getFollower().pose().x(), 1e-9);
+        assertEquals(0, teleop.getFollower().velocity().vx, 1e-9);
+
+        hardware.pinpoint.rejectReads(false);
+        mode.loop();
+        assertTrue("Drive should resume from a new good reading", Math.abs(driveMotorPower("LFMotor")) > 0);
+    }
+
     private void runTeleopWithDriveAndShooterActive() throws Exception {
         mode.start();
         mode.gamepad1.left_stick_y = -0.5f;
@@ -229,6 +246,10 @@ public final class Simulate {
         assertEquals(0.0, hardware.transfer.getPower(), 0.0);
         assertEquals(0.0, hardware.flywheel.getPower(), 0.0);
         assertEquals(0.24, hardware.blocker, 0.0);
+        assertDriveNeutral();
+    }
+
+    private void assertDriveNeutral() {
         for (String motor : new String[] {"LFMotor", "RFMotor", "LBMotor", "RBMotor"}) {
             assertEquals(motor, 0.0, driveMotorPower(motor), 0.0);
         }
@@ -276,6 +297,23 @@ public final class Simulate {
         hardware.pinpoint.failReads();
         IllegalStateException failure = assertThrows(IllegalStateException.class, mode::loop);
         assertEquals("Simulated Pinpoint read failure", failure.getMessage());
+        assertOutputsNeutral();
+        mode = null;
+    }
+
+    @Test(timeout = 12000)
+    public void persistentSdkBadReadAbortsAutoAndClearsMechanisms() throws Exception {
+        startMode(new SimNextOpMode.AutonomousMode());
+        selectAuto(RobotAuto.HiveUp, false);
+        mode.start();
+        runUntil(() -> hardware.flywheel.getPower() > 0 && Math.abs(driveMotorPower("LFMotor")) > 0, 6500);
+        hardware.pinpoint.rejectReads(true);
+        mode.loop();
+        assertDriveNeutral();
+        IllegalStateException failure = assertThrows(IllegalStateException.class, () -> {
+            for (int i = 0; i < 30; i++) tick();
+        });
+        assertTrue(failure.getMessage(), failure.getMessage().contains("FAULT_BAD_READ"));
         assertOutputsNeutral();
         mode = null;
     }

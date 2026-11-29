@@ -10,6 +10,8 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -32,11 +34,13 @@ public final class FastPinpointLocalizerTest {
         publish(input, 31, 21, 0.6, 4, 2, 1, 1);
         input.applySnapshot(1);
         assertPose(localizer, 31, 21, 0.6);
+        assertFalse(localizer.poseUsable());
         assertEquals(0, localizer.velocity().vx, 1e-9);
         assertEquals(0, localizer.velocity().vy, 1e-9);
         assertEquals(0, localizer.velocity().omega, 1e-9);
         publish(input, 32, 22, 0.7, 5, 3, 2, 2);
         assertPose(localizer, 32, 22, 0.7);
+        assertTrue(localizer.poseUsable());
         assertEquals(5.0, localizer.velocity().vx, 1e-9);
     }
 
@@ -57,6 +61,7 @@ public final class FastPinpointLocalizerTest {
         HardwareMap hardware = mock(HardwareMap.class);
         GoBildaPinpointDriver pinpoint = mock(GoBildaPinpointDriver.class);
         when(hardware.get(GoBildaPinpointDriver.class, "pinpoint")).thenReturn(pinpoint);
+        when(pinpoint.getDeviceStatus()).thenReturn(GoBildaPinpointDriver.DeviceStatus.READY);
         when(pinpoint.getPosX(DistanceUnit.INCH)).thenReturn(x);
         when(pinpoint.getPosY(DistanceUnit.INCH)).thenReturn(y);
         when(pinpoint.getHeading(AngleUnit.RADIANS)).thenReturn(heading);

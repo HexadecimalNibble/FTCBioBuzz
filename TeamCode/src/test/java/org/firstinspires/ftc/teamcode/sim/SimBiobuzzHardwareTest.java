@@ -8,10 +8,16 @@ import com.qualcomm.robotcore.hardware.DigitalChannel;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver.EncoderDirection;
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver.GoBildaOdometryPods;
+import com.pedropathing.math.Pose;
+import com.pedropathing.revhub.localizers.PinpointConfig;
+import com.pedropathing.revhub.localizers.PinpointLocalizer;
 import org.codeblooded.ftcodesim.ascope.boundaries.MotionVector;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
+import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
 import org.junit.Test;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
@@ -88,6 +94,67 @@ public final class SimBiobuzzHardwareTest {
         assertTrue(hardware.pinpoint.getVelY(DistanceUnit.INCH) > 0);
     }
 
+    @Test public void pedroPinpointDirectionAndPodTypeAffectMeasuredTravel() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        MotionVector start = hardware.drive.getPosition();
+        PinpointLocalizer localizer = new PinpointLocalizer(hardware, new PinpointConfig(config -> {
+            config.name.set("pinpoint");
+            config.xPodOffset.set(2.703127523106853);
+            config.yPodOffset.set(0.5665956707451287);
+            config.globalDistanceUnit.set(DistanceUnit.INCH);
+            config.offsetUnits.set(DistanceUnit.INCH);
+            config.podType.set(GoBildaOdometryPods.goBILDA_SWINGARM_POD);
+            config.xPodDirection.set(EncoderDirection.FORWARD);
+            config.yPodDirection.set(EncoderDirection.FORWARD);
+        }));
+        localizer.setPose(Pose.zero());
+        driveForward(hardware, Direction.REVERSE);
+        hardware.advancePhysics(0.25);
+        localizer.update();
+        double actualTravel = hardware.drive.getPosition().x - start.x;
+        assertTrue("The chassis should drive forward", actualTravel > 1);
+        assertEquals("A backwards four-bar pod configured as a swingarm reverses and scales odometry",
+                -1.5 * actualTravel, localizer.pose().x(), 0.01);
+        assertEquals(-1.5 * hardware.drive.getVelocity().x, localizer.twist().toVector2D().x(), 0.01);
+    }
+
+    @Test public void pinpointResetClearsAccumulatedTurnsWithoutTurningTheChassis() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        MotionVector start = hardware.drive.getPosition();
+        double chassisHeading = 2 * Math.PI + 0.4;
+        hardware.drive.setPosition(new MotionVector(start.x, start.y, chassisHeading));
+        hardware.pinpoint.update();
+        assertEquals(chassisHeading, hardware.pinpoint.getHeading(UnnormalizedAngleUnit.RADIANS), 1e-6);
+
+        hardware.pinpoint.resetPosAndIMU();
+        assertEquals(0.0, hardware.pinpoint.getHeading(UnnormalizedAngleUnit.RADIANS), 1e-6);
+        MotionVector actual = hardware.drive.getPosition();
+        assertEquals(start.x, actual.x, 1e-6);
+        assertEquals(start.y, actual.y, 1e-6);
+        assertEquals(chassisHeading, actual.theta, 1e-6);
+    }
+
+    @Test public void incorrectPinpointOffsetsReportTranslationDuringAnInPlaceTurn() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        MotionVector start = hardware.drive.getPosition();
+        hardware.pinpoint.setOffsets(0, 0, DistanceUnit.INCH);
+        setWheel(hardware, "LFMotor", Direction.REVERSE, 0.5);
+        setWheel(hardware, "RFMotor", Direction.FORWARD, -0.5);
+        setWheel(hardware, "LBMotor", Direction.REVERSE, 0.5);
+        setWheel(hardware, "RBMotor", Direction.FORWARD, -0.5);
+        for (int i = 0; i < 30; i++) {
+            hardware.advancePhysics(0.01);
+            hardware.pinpoint.update();
+        }
+        MotionVector actual = hardware.drive.getPosition();
+        assertEquals(start.x, actual.x, 1e-6);
+        assertEquals(start.y, actual.y, 1e-6);
+        assertTrue(Math.abs(actual.theta - start.theta) > 0.1);
+        assertTrue("Incorrect offsets should create a detectable position error during rotation",
+                Math.hypot(hardware.pinpoint.getPosX(DistanceUnit.INCH) - start.x,
+                        hardware.pinpoint.getPosY(DistanceUnit.INCH) - start.y) > 0.25);
+    }
+
     @Test public void delayedHostTickCannotIntegrateAnUnboundedTimeStep() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware(12.0);
         assertEquals(12.0, hardware.get(VoltageSensor.class, "voltageSensor").getVoltage(), 0);
@@ -125,8 +192,12 @@ public final class SimBiobuzzHardwareTest {
     }
 
     private static void setWheel(SimBiobuzzHardware hardware, String name, Direction direction) {
+        setWheel(hardware, name, direction, 0.5);
+    }
+
+    private static void setWheel(SimBiobuzzHardware hardware, String name, Direction direction, double power) {
         DcMotorEx motor = hardware.get(DcMotorEx.class, name);
         motor.setDirection(direction);
-        motor.setPower(0.5);
+        motor.setPower(power);
     }
 }

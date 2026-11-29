@@ -263,11 +263,24 @@ public final class Simulate {
         double redTargetY = auto == RobotAuto.HiveUp ? 96.0 : 95.0;
         double targetX = blue ? 141.5 - redTargetX : redTargetX;
         double targetY = blue ? 141.5 - redTargetY : redTargetY;
-        assertTrue(auto + " should finish near its " + (blue ? "blue" : "red") + " park target: " + parked,
-                Math.hypot(parked.x() - targetX, parked.y() - targetY) < 4);
+        // HiveUp exits along the curve tangent from (35, 50) to (13, 96).
+        double redHeading = auto == RobotAuto.HiveUp ? Math.atan2(46, -22) : -Math.PI / 2;
+        double targetHeading = blue ? redHeading + Math.PI : redHeading;
+        String scenario = auto + (blue ? " blue" : " red");
+        assertParked(scenario + " Pinpoint", targetX, targetY, targetHeading, parked.x(), parked.y(), parked.heading());
+        MotionVector chassis = hardware.drive.getPosition();
+        assertParked(scenario + " chassis", targetX, targetY, targetHeading, chassis.x, chassis.y, chassis.theta);
         mode.stop();
         hardware.reset();
         mode = null;
+    }
+
+    private static void assertParked(String scenario, double targetX, double targetY, double targetHeading,
+                                     double x, double y, double heading) {
+        double positionError = Math.hypot(x - targetX, y - targetY);
+        double headingError = Math.toDegrees(Math.abs(Math.IEEEremainder(heading - targetHeading, 2 * Math.PI)));
+        assertTrue(scenario + " parking error was " + positionError + " inches", positionError < 4);
+        assertTrue(scenario + " parking heading error was " + headingError + " degrees", headingError < 12);
     }
 
     private void selectAuto(RobotAuto auto, boolean blue) {

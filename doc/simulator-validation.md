@@ -22,8 +22,11 @@
 Use the competition OpModes, command scheduler and Pinpoint-backed Pedro
 follower in desktop tests. Exercise both alliances, Auto to Teleop handoff,
 actuator shutdown, autonomous reselection and the moving-shot controller.
-Keep the simulator's sensor readings distinct from its physical state, so an
-odometry reset cannot teleport the robot.
+The auto tests check the parked position and heading in both the Pinpoint
+reading and the chassis state. Resetting odometry leaves the chassis in place.
+The ideal Pinpoint model also applies the configured pod directions,
+resolution and offsets to simulated pod movement. A configuration error can
+therefore move the reported pose away from the simulated physical pose.
 
 The simulator exercises the SDK backend. Android Blaze transactions, actual
 radio input, servo behavior, ball pickup and flywheel load remain physical
@@ -43,7 +46,7 @@ and export using the same power and duration as the Control Hub OpMode.
 For example, for a measured 12.3 V run:
 
 ```bat
-.\gradlew.bat :TeamCode:testDebugUnitTest --tests "*SimDriveTraceTest" -PexportSimDriveTrace -PsimBatteryVoltage=12.3
+.\gradlew.bat :TeamCode:testDebugUnitTest --tests "*SimDriveTraceTest" -PexportSimDriveTrace "-PsimBatteryVoltage=12.3"
 ```
 
 The files are `TeamCode/build/sim-calibration/forward.csv` and `strafe.csv`.

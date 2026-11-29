@@ -9,6 +9,7 @@ import dev.nextftc.hardware.actuators.NextRGBIndicator
 import dev.nextftc.robot.NextRobot
 import dev.nextftc.robot.coroutine.command
 import dev.nextftc.units.milliseconds
+import org.firstinspires.ftc.teamcode.StopActions
 
 class BiobuzzRobot : NextRobot {
   val intake: Intake = Intake()
@@ -56,16 +57,10 @@ class BiobuzzRobot : NextRobot {
   }.requiring(shooter, intake, transfer)
 
   fun stopFeeding() {
-    intake.stopIntake()
-    transfer.stopTransfer()
-    shooter.engageBlocker()
+    StopActions.runAll(intake::stopIntake, transfer::stopTransfer, shooter::engageBlocker)
   }
 
   fun finishOpMode() {
-    try {
-      shooter.stopControl()
-    } finally {
-      stopFeeding()
-    }
+    StopActions.runAll(shooter::stopControl, ::stopFeeding)
   }
 }

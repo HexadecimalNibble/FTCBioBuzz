@@ -36,6 +36,10 @@ therefore move the reported pose away from the simulated physical pose.
 The same competition cleanup runs after a normal STOP or an exception. The
 desktop tests inject a Pinpoint read failure with actuators already powered
 and check the outputs before the simulator resets hardware.
+If a stop write fails, shutdown still attempts to stop the other outputs.
+Tests reject a wheel write and two mechanism writes and check that the first
+error remains visible. The affected actuator's response still depends on
+the hub and hardware.
 The SDK can report a bad read while returning the previous measurement. The
 robot brakes the drivetrain as soon as a sample is rejected and resumes
 driving on a fresh sample. If SDK reads remain invalid for 100 ms, the OpMode

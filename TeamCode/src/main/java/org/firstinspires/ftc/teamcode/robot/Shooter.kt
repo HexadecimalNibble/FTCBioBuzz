@@ -17,6 +17,7 @@ import dev.nextftc.units.radians
 import dev.nextftc.units.rpm
 import dev.nextftc.units.volts
 import org.firstinspires.ftc.teamcode.pedro.FastTeleop
+import org.firstinspires.ftc.teamcode.StopActions
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -170,9 +171,7 @@ class Shooter : Mechanism {
     nativeTeleop = null
     autoAlign = false
     turretPIDOn = false
-    stopShooter()
-    leftTurretServo.power = 0.0
-    rightTurretServo.power = 0.0
+    StopActions.runAll(::stopShooter, { leftTurretServo.power = 0.0 }, { rightTurretServo.power = 0.0 })
   }
 
   // region Turret

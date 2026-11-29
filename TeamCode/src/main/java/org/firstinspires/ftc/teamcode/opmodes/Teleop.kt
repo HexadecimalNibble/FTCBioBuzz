@@ -16,6 +16,7 @@ import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.AllianceColor
 import org.firstinspires.ftc.teamcode.BioBuzzConstants
 import org.firstinspires.ftc.teamcode.RobotData
+import org.firstinspires.ftc.teamcode.StopActions
 import org.firstinspires.ftc.teamcode.BuildConfig
 import org.firstinspires.ftc.teamcode.pedro.FastTeleop
 import org.firstinspires.ftc.teamcode.pedro.PedroConstants
@@ -103,22 +104,13 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
   }
 
   override fun end() = stopHook.stopOnce {
-    try {
-      fastTeleop?.close()
-    } finally {
-      try {
-        if (started) {
-          try {
-            follower.stop()
-            follower.drivetrain.stop()
-          } finally {
-            robot.finishOpMode()
-          }
-        }
-      } finally {
-        PedroConstants.endBlaze(follower)
-      }
-    }
+    StopActions.runAll(
+      { fastTeleop?.close() },
+      { if (started) follower.stop() },
+      { if (started) follower.drivetrain.stop() },
+      { if (started) robot.finishOpMode() },
+      { PedroConstants.endBlaze(follower) },
+    )
     if (timingRunId != 0L) RobotLog.ii("BioBuzzBlazeTiming", "event=end run=$timingRunId")
   }
 

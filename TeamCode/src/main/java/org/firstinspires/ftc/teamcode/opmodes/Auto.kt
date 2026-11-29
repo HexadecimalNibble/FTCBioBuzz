@@ -7,6 +7,7 @@ import dev.nextftc.robot.opmode.NextAutonomous
 import dev.nextftc.robot.opmode.NextOpMode
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.RobotData
+import org.firstinspires.ftc.teamcode.StopActions
 import org.firstinspires.ftc.teamcode.pathing.ParkTiming
 import org.firstinspires.ftc.teamcode.pedro.PedroConstants
 import org.firstinspires.ftc.teamcode.robot.BiobuzzRobot
@@ -90,24 +91,14 @@ class Auto private constructor(val robot: BiobuzzRobot, private val stopHook: Co
   }
 
   override fun end() = stopHook.stopOnce {
-    try {
-      try {
-        follower.stop()
-        follower.drivetrain.stop()
-      } finally {
-        robot.finishOpMode()
-      }
-    } finally {
-      try {
-        parkTiming.finish(follower.pose(), false)
-      } finally {
-        try {
-          PedroConstants.endBlaze(follower)
-        } finally {
-          parkTiming.report()
-        }
-      }
-    }
+    StopActions.runAll(
+      follower::stop,
+      { follower.drivetrain.stop() },
+      robot::finishOpMode,
+      { parkTiming.finish(follower.pose(), false) },
+      { PedroConstants.endBlaze(follower) },
+      parkTiming::report,
+    )
   }
 
   override fun start() {

@@ -2,6 +2,8 @@ package org.firstinspires.ftc.teamcode.sim;
 
 import com.pedropathing.ivy.Scheduler;
 import com.pedropathing.math.Pose;
+import com.qualcomm.robotcore.hardware.CRServo;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Gamepad;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
@@ -36,6 +38,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
+import static org.mockito.Mockito.doThrow;
 
 public final class Simulate {
     private SimBiobuzzHardware hardware;
@@ -202,6 +205,57 @@ public final class Simulate {
         mode.stop();
         assertOutputsNeutral();
         mode = null;
+    }
+
+    @Test(timeout = 10000)
+    public void failedMotorWritesDuringStopDoNotLeaveOtherMechanismsPowered() throws Exception {
+        startMode(new SimNextOpMode.TeleopMode());
+        runTeleopWithDriveAndShooterActive();
+        CRServo left = hardware.get(CRServo.class, "LTurretServo");
+        CRServo right = hardware.get(CRServo.class, "RTurretServo");
+        mode.gamepad2.right_trigger = 0.6f;
+        mode.loop();
+        assertTrue("The test needs powered turret servos", left.getPower() > 0 && right.getPower() > 0);
+        assertTrue("The test needs an active transfer", hardware.transfer.getPower() > 0);
+        rejectZeroPower("ShooterMotor1");
+        rejectZeroPower("IntakeMotor");
+
+        IllegalStateException failure = assertThrows(IllegalStateException.class, mode::stop);
+        assertEquals(0.0, hardware.transfer.getPower(), 0.0);
+        assertEquals(0.24, hardware.blocker, 0.0);
+        assertEquals(0.0, left.getPower(), 0.0);
+        assertEquals(0.0, right.getPower(), 0.0);
+        assertDriveNeutral();
+        assertTrue("The rejected flywheel and intake writes must remain observable",
+                hardware.flywheel.getPower() > 0 && hardware.intake.getPower() > 0);
+        assertEquals("ShooterMotor1 stop failed", failure.getMessage());
+        assertEquals(1, failure.getSuppressed().length);
+        assertEquals("IntakeMotor stop failed", failure.getSuppressed()[0].getMessage());
+        mode = null;
+    }
+
+    @Test(timeout = 10000)
+    public void failedDriveStopWriteDoesNotLeaveTheOtherWheelsPowered() throws Exception {
+        startMode(new SimNextOpMode.TeleopMode());
+        runTeleopWithDriveAndShooterActive();
+        for (String name : new String[] {"LFMotor", "RFMotor", "LBMotor", "RBMotor"}) {
+            assertTrue(name + " needs to be powered for this test", Math.abs(driveMotorPower(name)) > 0);
+        }
+        rejectZeroPower("LFMotor");
+        IllegalStateException failure = assertThrows(IllegalStateException.class, mode::stop);
+        for (String name : new String[] {"RFMotor", "LBMotor", "RBMotor"}) {
+            assertEquals(name, 0.0, driveMotorPower(name), 0.0);
+        }
+        assertTrue("The rejected wheel write must remain observable", Math.abs(driveMotorPower("LFMotor")) > 0);
+        assertFeedStopped();
+        assertEquals(0.0, hardware.flywheel.getPower(), 0.0);
+        assertEquals("LFMotor stop failed", failure.getMessage());
+        mode = null;
+    }
+
+    private void rejectZeroPower(String name) {
+        DcMotorEx motor = (DcMotorEx) hardware.get(name);
+        doThrow(new IllegalStateException(name + " stop failed")).when(motor).setPower(0.0);
     }
 
     @Test(timeout = 10000)

@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.pedro;
 
 import com.pedropathing.drivetrain.DrivePowers;
 import org.firstinspires.ftc.teamcode.pathing.ParkTiming;
+import org.firstinspires.ftc.teamcode.StopActions;
 import com.pedropathing.revhub.drivetrains.MecanumConfig;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
@@ -20,6 +21,7 @@ import java.util.Map;
 final class BlazeMecanum extends TimedMecanum {
     private final HardwareMap hardwareMap;
     private final AcceleratedMotor[] motors;
+    private final Runnable[] zeroWrites;
     private final double[] sent = new double[4];
     private final DriveBatch[] batches;
     private final DriveBatch[] batchByWheel = new DriveBatch[4];
@@ -55,8 +57,11 @@ final class BlazeMecanum extends TimedMecanum {
         String[] names = {config.frontLeftName.get(), config.frontRightName.get(),
                 config.backLeftName.get(), config.backRightName.get()};
         motors = new AcceleratedMotor[names.length];
+        zeroWrites = new Runnable[names.length];
         Map<Integer, DriveBatch> byAddress = new LinkedHashMap<>();
         for (int i = 0; i < names.length; i++) {
+            int wheel = i;
+            zeroWrites[i] = () -> write(wheel, 0);
             AcceleratedMotor motor = new AcceleratedMotor(hardwareMap.get(DcMotorEx.class, names[i]));
             motors[i] = motor;
             DriveBatch batch = byAddress.computeIfAbsent(motor.getHubId(), DriveBatch::new);
@@ -93,12 +98,10 @@ final class BlazeMecanum extends TimedMecanum {
 
     void endBlaze() {
         if (!active) return;
-        try {
-            zeroBlaze();
-        } finally {
+        StopActions.runAll(this::zeroBlaze, () -> {
             active = false;
             BlazeDummyPlug.closeBlazeFTC();
-        }
+        });
     }
 
     @Override
@@ -140,15 +143,13 @@ final class BlazeMecanum extends TimedMecanum {
 
     @Override
     public void stop(boolean brake) {
-        if (active) zeroBlaze();
-        super.stop(brake);
+        if (active) StopActions.runAll(this::zeroBlaze, () -> super.stop(brake));
+        else super.stop(brake);
     }
 
     private void zeroBlaze() {
-        for (int i = 0; i < motors.length; i++) {
-            wheelPowers[i] = 0;
-            write(i, 0);
-        }
+        Arrays.fill(wheelPowers, 0);
+        StopActions.runAll(zeroWrites);
     }
 
     private void write(int index, double power) {

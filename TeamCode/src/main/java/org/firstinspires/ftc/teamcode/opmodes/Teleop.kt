@@ -203,8 +203,7 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
 
     // endregion * Driver *
     // region * Shooter *
-    val shootCommand = robot.autoShoot()
-    shooterController.cross.and(driverController.share.negate().and(driverController.options.negate())).onTrue(shootCommand)
+    val shootCommand = robot.autoShoot(::canFeedShot)
 
     // region Turret
     shooterController.options.and(shooterController.leftTrigger.isOver(0.2)).onTrue(instant {
@@ -230,6 +229,10 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
 
     shooterController.triangle.and(shooterController.share.negate()).onTrue(instant {
       robot.shooter.autoAlign = true
+    })
+
+    shooterController.cross.and(driverController.share.negate().and(driverController.options.negate())).onTrue(instant {
+      if (canFeedShot()) Scheduler.schedule(shootCommand)
     })
 
     shooterController.square.onTrue(instant {
@@ -287,7 +290,7 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
       AllianceColor.Blue -> robot.shooter.hivePosition = HivePosition.BlueNonAudience
       else -> {}
     }
-    robot.shooter.poseSupplier = { follower.pose() }
+    robot.shooter.poseSupplier = { if (PedroConstants.poseUsable(follower)) follower.pose() else null }
     robot.shooter.velocitySupplier = { follower.velocity() }
     timingRunId = System.nanoTime()
     RobotLog.ii("BioBuzzBlazeTiming", "event=start run=$timingRunId profile=${profile.name}")
@@ -295,6 +298,8 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
 //    // Move hood to default position
 //    robot.shooter.setHoodPosition()
   }
+
+  private fun canFeedShot(): Boolean = !robot.shooter.autoAlign || PedroConstants.poseUsable(follower)
 
   override fun periodic() {
     // Drive first so telemetry and turret work do not delay the current input.
@@ -394,6 +399,7 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
     }
     telemetry.addData("Drive rate (Hz)", "%.1f", driveRate)
     telemetry.addData("Observed gamepad updates (Hz)", "%.1f", gamepadRate)
+    if (!canFeedShot()) telemetry.addData("Auto-aim", "Paused. Press shoot again after Pinpoint recovers.")
     if (fast != null) {
       telemetry.addData("Native Pinpoint samples (Hz)", "%.1f", poseRate)
       telemetry.addData("Pinpoint status", if (fast.poseIsFresh()) "fresh" else "waiting/stale")

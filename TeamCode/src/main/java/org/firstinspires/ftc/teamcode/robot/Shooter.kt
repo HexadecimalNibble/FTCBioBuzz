@@ -146,7 +146,7 @@ class Shooter : Mechanism {
 
   var hivePosition = HivePosition.RedAudience
 
-  lateinit var poseSupplier: () -> Pose
+  lateinit var poseSupplier: () -> Pose?
   lateinit var velocitySupplier: () -> Velocity
 
   private var turretPIDOn = false
@@ -493,7 +493,7 @@ class Shooter : Mechanism {
     updateTurretAngle()
 
     if (autoAlign && ::poseSupplier.isInitialized) {
-      autoAlign(poseSupplier())
+      poseSupplier()?.let { autoAlign(it) }
     }
 
     // region Turret PID

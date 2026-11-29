@@ -224,12 +224,62 @@ public final class Simulate {
         hardware.pinpoint.rejectReads(true);
         mode.loop();
         assertDriveNeutral();
+        assertTrue("A manual shot can continue during a single rejected read", hardware.intake.getPower() > 0);
         assertEquals(beforeFault.x(), teleop.getFollower().pose().x(), 1e-9);
         assertEquals(0, teleop.getFollower().velocity().vx, 1e-9);
 
         hardware.pinpoint.rejectReads(false);
         mode.loop();
         assertTrue("Drive should resume from a new good reading", Math.abs(driveMotorPower("LFMotor")) > 0);
+    }
+
+    @Test(timeout = 10000)
+    public void autoAimedShotRequiresAnotherPressAfterRejectedPose() {
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        hardware.pinpoint.rejectReads(true);
+        mode.gamepad2.triangle = true;
+        mode.gamepad2.cross = true;
+        mode.loop();
+        assertTrue(mode.robot.getShooter().getAutoAlign());
+        assertFeedStopped();
+
+        hardware.pinpoint.rejectReads(false);
+        mode.gamepad2.triangle = false;
+        mode.loop();
+        assertFeedStopped();
+        mode.gamepad2.cross = false;
+        mode.loop();
+        mode.gamepad2.cross = true;
+        mode.loop();
+        assertTrue("A new press with fresh pose should feed", hardware.intake.getPower() > 0);
+    }
+
+    @Test(timeout = 10000)
+    public void rejectedPoseCancelsAnActiveMovingShotAndRetainsTheAimTarget() throws Exception {
+        enableMovingShotScenario();
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        Shooter shooter = mode.robot.getShooter();
+        mode.gamepad2.triangle = true;
+        mode.gamepad1.left_stick_x = -0.22f;
+        runUntil(() -> Math.hypot(hardware.drive.getVelocity().x, hardware.drive.getVelocity().y) > 5, 1800);
+        mode.gamepad2.triangle = false;
+        mode.gamepad2.cross = true;
+        mode.loop();
+        assertTrue("The test needs an active shot", hardware.intake.getPower() > 0);
+        double target = shooter.getTargetTurretAngle().getBaseUnitMagnitude();
+
+        hardware.pinpoint.rejectReads(true);
+        mode.loop();
+        assertFeedStopped();
+        assertEquals(target, shooter.getTargetTurretAngle().getBaseUnitMagnitude(), 1e-9);
+    }
+
+    private void assertFeedStopped() {
+        assertEquals(0.0, hardware.intake.getPower(), 0.0);
+        assertEquals(0.0, hardware.transfer.getPower(), 0.0);
+        assertEquals(0.24, hardware.blocker, 0.0);
     }
 
     private void runTeleopWithDriveAndShooterActive() throws Exception {
@@ -242,10 +292,8 @@ public final class Simulate {
     }
 
     private void assertOutputsNeutral() {
-        assertEquals(0.0, hardware.intake.getPower(), 0.0);
-        assertEquals(0.0, hardware.transfer.getPower(), 0.0);
+        assertFeedStopped();
         assertEquals(0.0, hardware.flywheel.getPower(), 0.0);
-        assertEquals(0.24, hardware.blocker, 0.0);
         assertDriveNeutral();
     }
 

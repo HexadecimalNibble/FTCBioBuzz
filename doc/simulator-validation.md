@@ -41,6 +41,9 @@ robot brakes the drivetrain as soon as a sample is rejected and resumes
 driving on a fresh sample. If SDK reads remain invalid for 100 ms, the OpMode
 stops and shuts down its mechanisms. Desktop tests cover both the pause and
 recovery in Teleop and an autonomous shutdown on sustained rejection.
+Teleop pauses auto-aim and closes the feed if Pinpoint rejects a reading
+during an auto-aimed shot. After recovery, a new shoot press starts feeding.
+Manual shooting remains available during a brief rejected read.
 
 The simulator exercises the SDK backend. Android Blaze transactions, actual
 radio input, servo behavior, ball pickup and flywheel load remain physical

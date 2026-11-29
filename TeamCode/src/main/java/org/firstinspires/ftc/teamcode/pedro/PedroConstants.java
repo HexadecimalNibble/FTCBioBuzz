@@ -120,6 +120,11 @@ public class PedroConstants {
     }
   }
 
+  public static boolean poseUsable(Follower follower) {
+    return follower.localizer instanceof CheckedPinpointLocalizer
+        && ((CheckedPinpointLocalizer) follower.localizer).poseUsable();
+  }
+
   public static void endBlaze(Follower follower) {
     if (follower.drivetrain instanceof BlazeMecanum) {
       ((BlazeMecanum) follower.drivetrain).endBlaze();

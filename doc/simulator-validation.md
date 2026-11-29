@@ -48,6 +48,9 @@ The desktop turret model applies both servo commands and their configured SDK
 directions. Its coupling assumes equal effort from the two servos. A ball
 still in flight when Teleop starts can finish its flight, and the Teleop hit
 counter only includes shots launched during Teleop.
+Simulated balls travel at the slower of the intake and transfer roller
+speeds. This makes spin-up, reversal, and reduced power affect collection and
+feed timing. The full-speed transit times still need measured robot data.
 
 The simulator exercises the SDK backend. Android Blaze transactions, actual
 radio input, servo behavior, ball pickup and flywheel load remain physical

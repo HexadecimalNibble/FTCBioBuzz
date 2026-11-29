@@ -69,7 +69,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private long runNumber;
     double turretAngle;
     double blocker;
-    private double feedTime;
+    private double fullSpeedFeedSeconds;
     private FeedAction lastFeedAction = FeedAction.NONE;
     private int offeredBalls;
     private int balls;
@@ -181,7 +181,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         }
         leftTurret.reset();
         rightTurret.reset();
-        feedTime = 0;
+        fullSpeedFeedSeconds = 0;
         lastFeedAction = FeedAction.NONE;
         lastUpdateNanos = 0;
         deltaTime = 0;
@@ -325,15 +325,18 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         double combinedTurretPower = -(leftTurret.shaftPower + rightTurret.shaftPower) / 2.0;
         turretAngle += combinedTurretPower * 4.5 * seconds;
         updateProjectiles(seconds);
-        FeedAction action = feedAction();
-        if (action != lastFeedAction || action == FeedAction.NONE) {
-            feedTime = 0;
+        double intakeSpeed = intake.getRPM() / intake.getMaxRPM();
+        double transferSpeed = transfer.getRPM() / transfer.getMaxRPM();
+        FeedAction action = feedAction(intakeSpeed, transferSpeed);
+        if (action != lastFeedAction) {
+            fullSpeedFeedSeconds = 0;
             lastFeedAction = action;
         }
         if (action != FeedAction.NONE) {
-            feedTime += seconds;
-            if (feedTime >= action.seconds) {
-                feedTime = 0;
+            // A ball can only move through the pair as fast as its slower roller.
+            fullSpeedFeedSeconds += seconds * Math.min(Math.abs(intakeSpeed), Math.abs(transferSpeed));
+            if (fullSpeedFeedSeconds >= action.fullSpeedSeconds) {
+                fullSpeedFeedSeconds -= action.fullSpeedSeconds;
                 if (action == FeedAction.COLLECT) {
                     offeredBalls--;
                     balls++;
@@ -354,11 +357,12 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         Logger.recordOutput("Biobuzz/Hive hits", hits);
     }
 
-    private FeedAction feedAction() {
-        double intakePower = intake.getPower();
-        double transferPower = transfer.getPower();
-        if (intakePower < -0.2 && transferPower < -0.2 && balls > 0) return FeedAction.EJECT;
-        if (intakePower <= 0.2 || transferPower <= 0.2) return FeedAction.NONE;
+    private FeedAction feedAction(double intakeSpeed, double transferSpeed) {
+        if (Math.abs(intake.getPower()) <= 0.2 || Math.abs(transfer.getPower()) <= 0.2) {
+            return FeedAction.NONE;
+        }
+        if (intakeSpeed < 0 && transferSpeed < 0 && balls > 0) return FeedAction.EJECT;
+        if (intakeSpeed <= 0 || transferSpeed <= 0) return FeedAction.NONE;
         if (blocker > 0.35) {
             return balls > 0 && flywheel.getRPM() > 1400 ? FeedAction.SHOOT : FeedAction.NONE;
         }
@@ -368,9 +372,9 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private enum FeedAction {
         NONE(0), SHOOT(0.20), COLLECT(0.35), EJECT(0.35);
 
-        final double seconds;
+        final double fullSpeedSeconds;
 
-        FeedAction(double seconds) { this.seconds = seconds; }
+        FeedAction(double fullSpeedSeconds) { this.fullSpeedSeconds = fullSpeedSeconds; }
     }
 
     private void launch() {

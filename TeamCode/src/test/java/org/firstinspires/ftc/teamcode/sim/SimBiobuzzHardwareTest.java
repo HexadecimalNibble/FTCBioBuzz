@@ -171,7 +171,7 @@ public final class SimBiobuzzHardwareTest {
         assertTrue(sensor.getState());
         hardware.intake.setPower(-1);
         hardware.transfer.setPower(-1);
-        hardware.advancePhysics(0.4);
+        hardware.advancePhysics(0.65);
         assertFalse(sensor.getState());
 
         hardware.reset();
@@ -206,15 +206,32 @@ public final class SimBiobuzzHardwareTest {
         assertEquals("One servo should supply half of the paired effort", pairedTravel * 1.5, hardware.turretAngle, 1e-9);
     }
 
+    @Test public void slowTransferTakesLongerToCollectThanFullSpeed() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        DigitalChannel sensor = hardware.get(DigitalChannel.class, "IntakeDistanceSensor");
+        hardware.intake.setPower(-1);
+        hardware.transfer.setPower(-1);
+        hardware.advancePhysics(0.65);
+        assertFalse(sensor.getState());
+        hardware.intake.setPower(1);
+        hardware.transfer.setPower(0.25);
+        hardware.advancePhysics(1.0);
+        hardware.offerIntakeBall();
+        hardware.advancePhysics(0.45);
+        assertFalse("A quarter-power transfer should take longer than a full-power cycle", sensor.getState());
+        hardware.advancePhysics(1.45);
+        assertTrue("The staged ball should arrive once the transfer has moved far enough", sensor.getState());
+    }
+
     @Test public void projectileInFlightDoesNotScoreForTheNextOpMode() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware();
         hardware.prepareOpMode(true);
         hardware.drive.setPosition(new MotionVector(40, 54, 0));
         hardware.flywheel.setPower(0.45);
-        hardware.advancePhysics(0.8);
-        hardware.get(Servo.class, "BlockerServo").setPosition(0.43);
         hardware.intake.setPower(1);
         hardware.transfer.setPower(1);
+        hardware.advancePhysics(0.8);
+        hardware.get(Servo.class, "BlockerServo").setPosition(0.43);
         hardware.advancePhysics(0.23);
         assertEquals(1, hardware.shots);
         assertEquals(0, hardware.hits);

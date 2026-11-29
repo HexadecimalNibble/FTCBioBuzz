@@ -21,9 +21,27 @@ import org.firstinspires.ftc.teamcode.pedro.FastTeleop
 import org.firstinspires.ftc.teamcode.pedro.PedroConstants
 import org.firstinspires.ftc.teamcode.robot.BiobuzzRobot
 import org.firstinspires.ftc.teamcode.robot.HivePosition
+import java.util.Locale
 
 @NextTeleop(name = "Biobuzz Teleop")
 class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode {
+  private enum class Profile(val label: String, val depth: Int = 0, val refill: Boolean = false) {
+    FAST_D2("Fast 2-deep", 2),
+    FAST_D1("Fast 1-deep", 1),
+    FAST_REPLY("Fast 2-deep reply", 2, true),
+    BLAZE_DRIVE("Blaze drive only"),
+    SDK("SDK baseline")
+  }
+
+  private var profile = when {
+    !BuildConfig.PEDRO_BLAZE -> Profile.SDK
+    !BuildConfig.PEDRO_FAST_TELEOP -> Profile.BLAZE_DRIVE
+    BuildConfig.PEDRO_BULK_REFILL_ON_REPLY -> Profile.FAST_REPLY
+    BuildConfig.PEDRO_BULK_DEPTH == 1 -> Profile.FAST_D1
+    else -> Profile.FAST_D2
+  }
+  private var timingRunId = 0L
+
   lateinit var driverController: NewCommandGamepad
   lateinit var shooterController: NewCommandGamepad
   val follower = PedroConstants.create(hardwareMap, true, null, BuildConfig.PEDRO_FAST_TELEOP)
@@ -75,6 +93,15 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
 
   override fun disabledPeriodic() {
     checkAndSetAllianceColor()
+    if (BuildConfig.PEDRO_FAST_TELEOP) {
+      val change = when {
+        gamepad1.dpadLeftWasPressed() -> -1
+        gamepad1.dpadRightWasPressed() -> 1
+        else -> 0
+      }
+      profile = Profile.entries[(profile.ordinal + change + Profile.entries.size) % Profile.entries.size]
+      telemetry.addData("Test profile (D-pad left/right)", profile.label)
+    }
   }
 
   override fun end() {
@@ -87,17 +114,18 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
         PedroConstants.endBlaze(follower)
       }
     }
+    if (timingRunId != 0L) RobotLog.ii("BioBuzzBlazeTiming", "event=end run=$timingRunId")
   }
 
   override fun start() {
     if (Thread.currentThread().isInterrupted) return
     robot.shooter.initSystem()
     started = true
-    if (BuildConfig.PEDRO_FAST_TELEOP) {
-      fastTeleop = FastTeleop.prepare(hardwareMap, follower)
+    if (profile.depth > 0) {
+      fastTeleop = FastTeleop.prepare(hardwareMap, follower, profile.depth, profile.refill)
     }
     try {
-      PedroConstants.startBlaze(follower)
+      if (profile != Profile.SDK) PedroConstants.startBlaze(follower)
       fastTeleop?.let { session ->
         if (!session.activate()) {
           session.close()
@@ -254,6 +282,8 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
       else -> {}
     }
     robot.shooter.poseSupplier = { follower.pose() }
+    timingRunId = System.nanoTime()
+    RobotLog.ii("BioBuzzBlazeTiming", "event=start run=$timingRunId profile=${profile.name}")
 
 //    // Move hood to default position
 //    robot.shooter.setHoodPosition()
@@ -342,7 +372,15 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
       lastShooterUpdates = shooterUpdates
       lastLongestPeriod = longestPeriod
       lastLongestSubmission = longestSubmission
-      fast?.reportTiming(driveRate, gamepadRate, poseRate, shooterRate, longestPeriod, longestSubmission)
+      if (fast != null) {
+        fast.reportTiming(timingRunId, profile.name, driveRate, gamepadRate, poseRate, shooterRate,
+          longestPeriod, longestSubmission)
+      } else {
+        RobotLog.ii("BioBuzzBlazeTiming", String.format(Locale.ROOT,
+          "event=sample run=%d profile=%s pose_backend=sdk shooter_backend=sdk drive_hz=%.1f gamepad_hz=%.1f shooter_hz=%.1f drive_peak_us=%d submit_peak_us=%d",
+          timingRunId, profile.name, driveRate, gamepadRate, shooterRate, longestPeriod / 1_000,
+          longestSubmission / 1_000))
+      }
       timingWindow = now
       driveUpdates = 0
       longestPeriod = 0L

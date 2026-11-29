@@ -26,7 +26,7 @@ Blaze builds fetch the exact revision in [upstream.properties](native/blaze-patc
 
 ## Test on the robot
 
-Use the [Blaze test and tuning guide](doc/blaze-testing.md) for installation, STOP and restart checks, benchmark trials, and how to tune based on the observed bottleneck. The [performance research](doc/research/blaze-ftc-performance.md) gives the protocol limits and source references.
+Install one APK and use the [one-command bench capture](doc/blaze-testing.md) to record rates, check software cleanup, and compare optional profiles selected from the Teleop INIT screen. The [performance research](doc/research/blaze-ftc-performance.md) gives the protocol limits and source references.
 
 To run the desktop Pedro suite, use `rtk cargo test --manifest-path native/Cargo.toml --locked`. To run the transport fixtures, first prepare the patched source with `rtk proxy .\gradlew.bat :TeamCode:preparePedroBlazeSource -PpedroBlaze=true`, then run `rtk proxy powershell -NoProfile -ExecutionPolicy Bypass -File .\native\blaze-patches\test-transport.ps1`.
 

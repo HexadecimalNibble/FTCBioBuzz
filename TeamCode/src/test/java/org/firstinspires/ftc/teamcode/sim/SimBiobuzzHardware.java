@@ -48,6 +48,10 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private static final double REFERENCE_SHOT_RPM = 2300.0;
     private static final double TURRET_OFFSET = -28.0 / 25.4;
     private static final double HIVE_RADIUS = 4.0;
+    private static final double FIELD_SIZE_INCHES = 141.5;
+    // Approximate pickup window around the center of the front intake.
+    private static final double INTAKE_HALF_WIDTH_INCHES = 4.5;
+    private static final double INTAKE_REACH_INCHES = 2.25;
 
     private static final double MAX_PHYSICS_STEP_SECONDS = 0.005;
     private static final double MAX_CATCH_UP_SECONDS = 0.100;
@@ -64,6 +68,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private double deltaTime;
     private double droppedPhysicsSeconds;
     private final List<Projectile> projectiles = new ArrayList<>();
+    private final List<Vector2D> startingFieldBalls = new ArrayList<>();
+    private final List<Vector2D> fieldBalls = new ArrayList<>();
     private final TurretServo leftTurret = new TurretServo();
     private final TurretServo rightTurret = new TurretServo();
     private long runNumber;
@@ -166,6 +172,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             balls = CAPACITY;
             offeredBalls = 0;
             projectiles.clear();
+            resetFieldBalls();
         }
         shots = movingShots = hits = 0;
         droppedPhysicsSeconds = 0;
@@ -193,6 +200,38 @@ final class SimBiobuzzHardware extends SimHardwareMap {
 
     void offerIntakeBall() {
         offeredBalls++;
+    }
+
+    void configureFieldBalls(String layout) {
+        List<Vector2D> positions = new ArrayList<>();
+        if (!layout.trim().isEmpty()) {
+            for (String coordinate : layout.split(";", -1)) {
+                String[] axes = coordinate.split(",", -1);
+                if (axes.length != 2) throw new IllegalArgumentException("Expected a field ball as x,y: " + coordinate);
+                double x = Double.parseDouble(axes[0]);
+                double y = Double.parseDouble(axes[1]);
+                if (!insideField(x) || !insideField(y)) {
+                    throw new IllegalArgumentException("Field ball outside the field: " + coordinate);
+                }
+                positions.add(Vector2D.cartesian(x, y));
+            }
+        }
+        startingFieldBalls.clear();
+        startingFieldBalls.addAll(positions);
+        resetFieldBalls();
+    }
+
+    private void resetFieldBalls() {
+        fieldBalls.clear();
+        fieldBalls.addAll(startingFieldBalls);
+    }
+
+    private static boolean insideField(double coordinate) {
+        return coordinate >= 0 && coordinate <= FIELD_SIZE_INCHES;
+    }
+
+    int ballsLoaded() {
+        return balls;
     }
 
     @Override public void update() {
@@ -224,6 +263,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             drive.update(step);
             updateMechanisms(step);
         }
+        logFieldBalls();
     }
 
     private DcMotorImplEx wheel(String name, int mountingSign) {
@@ -366,7 +406,39 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         if (blocker > 0.35) {
             return balls > 0 && flywheel.getRPM() > 1400 ? FeedAction.SHOOT : FeedAction.NONE;
         }
-        return offeredBalls > 0 && balls < CAPACITY ? FeedAction.COLLECT : FeedAction.NONE;
+        if (balls >= CAPACITY) return FeedAction.NONE;
+        if (offeredBalls == 0) captureFieldBall();
+        return offeredBalls > 0 ? FeedAction.COLLECT : FeedAction.NONE;
+    }
+
+    private void captureFieldBall() {
+        if (fieldBalls.isEmpty()) return;
+        MotionVector pose = drive.getPosition();
+        double cos = Math.cos(pose.theta);
+        double sin = Math.sin(pose.theta);
+        double front = BioBuzzConstants.INSTANCE.getRobotLength() / 2;
+        for (Iterator<Vector2D> it = fieldBalls.iterator(); it.hasNext();) {
+            Vector2D ball = it.next();
+            double dx = ball.x() - pose.x;
+            double dy = ball.y() - pose.y;
+            double forward = dx * cos + dy * sin;
+            double lateral = -dx * sin + dy * cos;
+            if (Math.abs(forward - front) <= INTAKE_REACH_INCHES
+                    && Math.abs(lateral) <= INTAKE_HALF_WIDTH_INCHES) {
+                it.remove();
+                offeredBalls++;
+                return;
+            }
+        }
+    }
+
+    private void logFieldBalls() {
+        Pose2d[] poses = new Pose2d[fieldBalls.size()];
+        for (int i = 0; i < poses.length; i++) {
+            Vector2D ball = fieldBalls.get(i);
+            poses[i] = new MotionVector(ball.x(), ball.y(), 0).toFtcCoords().toWPIPose();
+        }
+        Logger.recordOutput("Biobuzz/Field balls (FTC meters)", poses);
     }
 
     private enum FeedAction {

@@ -72,7 +72,9 @@ public final class Simulate {
         String previousClasspath = useTestClasspath();
         try {
             SimConfig config = new SimConfig();
-            config.simHardwareMap = new SimBiobuzzHardware();
+            SimBiobuzzHardware simHardware = new SimBiobuzzHardware();
+            simHardware.configureFieldBalls(System.getProperty("biobuzz.simFieldBalls", ""));
+            config.simHardwareMap = simHardware;
             config.gamepad1Keybinds = new SimNextOpMode.Keyboard();
             config.field = SeasonField.BIOBUZZ;
             config.autoConfigureAscope = Boolean.getBoolean("biobuzz.simAutoScope");
@@ -463,6 +465,9 @@ public final class Simulate {
     private void runAuto(RobotAuto auto, boolean blue) throws Exception {
         startMode(new SimNextOpMode.AutonomousMode());
         selectAuto(auto, blue);
+        if (auto == RobotAuto.HiveUp) {
+            hardware.configureFieldBalls(blue ? "137,134.75" : "4.5,6.75");
+        }
         assertEquals(auto, RobotData.INSTANCE.getAuto());
         MotionVector start = hardware.drive.getPosition();
         Auto autonomous = (Auto) mode.mode;
@@ -477,6 +482,9 @@ public final class Simulate {
             throw new AssertionError(autonomous.getFollower().debug().toString(), e);
         }
         Pose parked = autonomous.getFollower().pose();
+        if (auto == RobotAuto.HiveUp) {
+            assertEquals("HiveUp should collect the test ball on its garden route", 1, hardware.ballsLoaded());
+        }
         double redTargetX = auto == RobotAuto.HiveUp ? 13.0 : 10.0;
         double redTargetY = auto == RobotAuto.HiveUp ? 96.0 : 95.0;
         double targetX = blue ? 141.5 - redTargetX : redTargetX;

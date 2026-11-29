@@ -223,6 +223,27 @@ public final class SimBiobuzzHardwareTest {
         assertTrue("The staged ball should arrive once the transfer has moved far enough", sensor.getState());
     }
 
+    @Test public void fieldBallPickupRequiresThePhysicalIntakeToReachIt() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        hardware.intake.setPower(-1);
+        hardware.transfer.setPower(-1);
+        hardware.advancePhysics(0.65);
+        assertEquals(2, hardware.ballsLoaded());
+        hardware.reset();
+        hardware.configureFieldBalls("50,35");
+        hardware.intake.setPower(1);
+        hardware.transfer.setPower(1);
+
+        hardware.advancePhysics(0.6);
+        assertEquals("A powered intake should not collect a ball out of reach", 2, hardware.ballsLoaded());
+        hardware.drive.setPosition(new MotionVector(40, 35, Math.PI));
+        hardware.advancePhysics(0.6);
+        assertEquals("A powered intake should not collect from behind the robot", 2, hardware.ballsLoaded());
+        hardware.drive.setPosition(new MotionVector(40, 35, 0));
+        hardware.advancePhysics(0.6);
+        assertEquals("The intake should collect the ball after reaching it", 3, hardware.ballsLoaded());
+    }
+
     @Test public void projectileInFlightDoesNotScoreForTheNextOpMode() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware();
         hardware.prepareOpMode(true);

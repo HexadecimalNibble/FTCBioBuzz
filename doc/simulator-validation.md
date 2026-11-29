@@ -60,6 +60,10 @@ when the intake or transfer reports overcurrent after the 250 ms startup
 grace period. The simulator tests a stalled transfer through the configured
 motor current alert and verifies that a new collection request works after
 the load is cleared.
+The HiveUp tests place a ball at each alliance's garden and require it to be
+in the robot after the autonomous finishes. The front pickup window is an
+estimate. For an interactive run, `-PsimFieldBalls` accepts a semicolon-
+separated list of `x,y` points in Pedro field inches.
 
 The simulator exercises the SDK backend. Android Blaze transactions, actual
 radio input, servo behavior, ball pickup and flywheel load remain physical

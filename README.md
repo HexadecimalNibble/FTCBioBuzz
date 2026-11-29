@@ -84,6 +84,12 @@ the deployed `Shooter` settings. Add `-PsimMovingShot` to try compensation
 with an estimated projectile speed, or `-PsimBatteryVoltage=12.3` to exercise
 a different supply voltage.
 
+Add `"-PsimFieldBalls=4.5,6.75;137,134.75"` to place test balls at the two
+HiveUp garden pickup points. Coordinates use Pedro field inches. A powered
+intake collects a field ball when its front opening reaches it. The test
+layout resets for a new Auto and carries through to Teleop. AdvantageScope
+logs the remaining positions as **Biobuzz/Field balls (FTC meters)**.
+
 Run the automated simulation checks without opening the Driver Station with
 
 ```bat

@@ -17,6 +17,7 @@ final class BiobuzzSimPinpoint extends SimPinpoint {
     private static final double SWINGARM_TICKS_PER_MM = 13.26291192f;
 
     private boolean placeDuringAutoInit;
+    int imuCalibrationCount;
     private double offsetX;
     private double offsetY;
     private double headingOffset;
@@ -89,7 +90,12 @@ final class BiobuzzSimPinpoint extends SimPinpoint {
     }
 
     @Override public void resetPosAndIMU() {
+        imuCalibrationCount++;
         rebase(new Pose2D(DistanceUnit.INCH, 0, 0, AngleUnit.RADIANS, 0));
+    }
+
+    @Override public void recalibrateIMU() {
+        imuCalibrationCount++;
     }
 
     private void rebase(Pose2D requested) {

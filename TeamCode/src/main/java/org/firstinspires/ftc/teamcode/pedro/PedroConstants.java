@@ -77,18 +77,38 @@ public class PedroConstants {
   }
 
   public static Follower create(HardwareMap h, boolean allowBlaze, ParkTiming timing) {
-    return create(h, allowBlaze, timing, false);
+    return create(h, allowBlaze, timing, false, localizerConfig);
   }
 
-  public static Follower create(HardwareMap h, boolean allowBlaze, ParkTiming timing, boolean fastTeleop) {
+  public static Follower createForTeleop(HardwareMap h, boolean fastTeleop) {
+    PinpointConfig configured = localizerConfig;
+    PinpointConfig continuous = new PinpointConfig(c -> {
+      c.name.set(configured.name.get());
+      c.xPodOffset.set(configured.xPodOffset.get());
+      c.yPodOffset.set(configured.yPodOffset.get());
+      c.xPodDirection.set(configured.xPodDirection.get());
+      c.yPodDirection.set(configured.yPodDirection.get());
+      c.globalDistanceUnit.set(configured.globalDistanceUnit.get());
+      c.offsetUnits.set(configured.offsetUnits.get());
+      c.podType.set(configured.podType.get());
+      c.ticksPerUnit.set(configured.ticksPerUnit.get());
+      c.encoderResolutionUnit.set(configured.encoderResolutionUnit.get());
+      // Use Pinpoint's live pose across OpModes, including while the robot is coasting.
+      c.resetMode.set(PinpointLocalizer.ResetMode.NONE);
+    });
+    return create(h, true, null, fastTeleop, continuous);
+  }
+
+  private static Follower create(HardwareMap h, boolean allowBlaze, ParkTiming timing,
+                                 boolean fastTeleop, PinpointConfig pinpointConfig) {
     boolean onRobotController = h.appContext != null;
     if (onRobotController) {
       PedroNativeLibrary.setInstalledDirectory(h.appContext.getApplicationInfo().nativeLibraryDir);
     }
-    PinpointLocalizer localizer = fastTeleop && onRobotController ? new FastPinpointLocalizer(h, localizerConfig)
+    PinpointLocalizer localizer = fastTeleop && onRobotController ? new FastPinpointLocalizer(h, pinpointConfig)
         : timing == null
-        ? new PinpointLocalizer(h, localizerConfig)
-        : new PinpointLocalizer(h, localizerConfig) {
+        ? new PinpointLocalizer(h, pinpointConfig)
+        : new PinpointLocalizer(h, pinpointConfig) {
             @Override public void update() {
               if (!timing.active()) {
                 super.update();

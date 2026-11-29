@@ -3,6 +3,9 @@ package org.firstinspires.ftc.teamcode.sim;
 import com.pedropathing.ivy.Scheduler;
 import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.hardware.Gamepad;
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.codeblooded.ftcodesim.ascope.SeasonField;
 import org.codeblooded.ftcodesim.ascope.boundaries.MotionVector;
 import org.codeblooded.ftcodesim.hardware.devices.SimTelemetry;
@@ -44,7 +47,6 @@ public final class Simulate {
     public void resetRobotState() {
         previousMovingShots = Shooter.shootOnMoveEnabled;
         previousProjectileSpeed = Shooter.projectileHorizontalSpeedInPerSec;
-        RobotData.INSTANCE.setPose(null);
         RobotData.INSTANCE.setAllianceColor(null);
         RobotData.INSTANCE.setAuto(null);
     }
@@ -111,14 +113,26 @@ public final class Simulate {
     @Test(timeout = 35000)
     public void hiveUpAndTeleopHandoff() throws Exception {
         runAuto(RobotAuto.HiveUp, true);
-        Pose lastPose = RobotData.INSTANCE.getPose();
+        // The robot can roll or be nudged after Auto stops and before Teleop INIT.
+        MotionVector parked = hardware.drive.getPosition();
+        hardware.drive.setPosition(new MotionVector(parked.x - 3, parked.y + 2, parked.theta + 0.15));
+        hardware.pinpoint.update();
+        Pose2D latestReading = hardware.pinpoint.getPosition();
+        int calibrationCount = hardware.pinpoint.imuCalibrationCount;
+        assertTrue("Auto INIT should still request IMU calibration", calibrationCount > 0);
         startMode(new SimNextOpMode.TeleopMode());
         mode.init_loop();
         mode.start();
         Teleop teleop = (Teleop) mode.mode;
         tick();
-        assertEquals(lastPose.x(), teleop.getFollower().pose().x(), 0.01);
-        assertEquals(lastPose.y(), teleop.getFollower().pose().y(), 0.01);
+        Pose handoff = teleop.getFollower().pose();
+        assertEquals("Teleop must keep movement tracked after Auto",
+                latestReading.getX(DistanceUnit.INCH), handoff.x(), 0.01);
+        assertEquals(latestReading.getY(DistanceUnit.INCH), handoff.y(), 0.01);
+        assertEquals(0, Math.IEEEremainder(handoff.heading() - latestReading.getHeading(AngleUnit.RADIANS),
+                2 * Math.PI), 0.01);
+        assertEquals("Teleop must not recalibrate while the robot may be moving",
+                calibrationCount, hardware.pinpoint.imuCalibrationCount);
     }
 
     @Test(timeout = 35000)

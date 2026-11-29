@@ -24,6 +24,12 @@ follower in desktop tests. Exercise both alliances, Auto to Teleop handoff,
 actuator shutdown, autonomous reselection and the moving-shot controller.
 The auto tests check the parked position and heading in both the Pinpoint
 reading and the chassis state. Resetting odometry leaves the chassis in place.
+Teleop takes the live Pinpoint pose across the transition without recalibrating
+the IMU. The handoff test moves the chassis between Auto STOP and Teleop INIT,
+then checks that Teleop sees that movement.
+Pinpoint calibrates when powered on, and the manufacturer specifies that the
+robot must be stationary during calibration.
+[goBILDA Pinpoint user guide](https://www.gobilda.com/content/user_manuals/3110-0002-0001%20User%20Guide.pdf)
 The ideal Pinpoint model also applies the configured pod directions,
 resolution and offsets to simulated pod movement. A configuration error can
 therefore move the reported pose away from the simulated physical pose.
@@ -35,8 +41,9 @@ The simulator exercises the SDK backend. Android Blaze transactions, actual
 radio input, servo behavior, ball pickup and flywheel load remain physical
 validation items. The default desktop run exercises the same Rust projection
 code through JNI. Use `-PsimRustProjection=false` for a separate Java-only run.
-Android USB, I2C, bulk-read cadence and stale-sample handling require separate
-Control Hub tests.
+The desktop feeds snapshots to the Java side of Fast Teleop and checks the
+SDK-to-native transition, heading reset, and handling of stale velocity.
+USB, I2C, and bulk-read timing still require a Control Hub run.
 
 ## Compare measured acceleration and braking
 

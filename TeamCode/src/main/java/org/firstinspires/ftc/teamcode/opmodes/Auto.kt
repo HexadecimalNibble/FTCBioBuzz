@@ -34,7 +34,6 @@ class Auto private constructor(val robot: BiobuzzRobot, private val stopHook: Co
     telemetry.setDisplayFormat(Telemetry.DisplayFormat.HTML)
     RobotData.allianceColor = null
     RobotData.auto = null
-    RobotData.pose = null
   }
 
   fun checkAndSetAllianceInfo() {

@@ -17,7 +17,6 @@ import dev.nextftc.units.milliseconds
 import dev.nextftc.units.rpm
 import org.firstinspires.ftc.teamcode.AllianceColor
 import org.firstinspires.ftc.teamcode.BioBuzzConstants
-import org.firstinspires.ftc.teamcode.RobotData
 import org.firstinspires.ftc.teamcode.robot.BiobuzzRobot
 import org.firstinspires.ftc.teamcode.followWithTimeout
 import org.firstinspires.ftc.teamcode.withTimeout
@@ -78,14 +77,11 @@ class HiveUpAuto(
       val start = parkTiming.beginUpdate()
       follower.update()
       parkTiming.endUpdate(start)
-      RobotData.pose = follower.pose()
     })
   }
 
   private fun stopFollower() {
     follower.stop()
     follower.update()
-
-    RobotData.pose = follower.pose()
   }
 }

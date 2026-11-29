@@ -25,7 +25,7 @@ public final class FastTeleop implements AutoCloseable {
     private boolean ready;
     private boolean nativeShooter;
 
-    private FastTeleop(FastPinpointLocalizer localizer) {
+    FastTeleop(FastPinpointLocalizer localizer) {
         this.localizer = localizer;
     }
 
@@ -72,7 +72,7 @@ public final class FastTeleop implements AutoCloseable {
         applySnapshot(BlazeControl.readFastTeleop(snapshot));
     }
 
-    private void applySnapshot(int flags) {
+    void applySnapshot(int flags) {
         ready = (flags & 2) != 0;
         nativeShooter = (flags & 4) != 0;
         localizer.update();

@@ -48,10 +48,9 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
   lateinit var driverController: NewCommandGamepad
   lateinit var shooterController: NewCommandGamepad
   private val useFastTeleop = BuildConfig.PEDRO_FAST_TELEOP && hardwareMap.appContext != null
-  val follower = PedroConstants.create(hardwareMap, true, null, useFastTeleop)
+  val follower = PedroConstants.createForTeleop(hardwareMap, useFastTeleop)
   private var fastTeleop: FastTeleop? = null
   private var started = false
-  private var restoredPose = false
   private var lastPoseSamples = 0L
   private var poseRate = 0.0
   private var lastGamepadTimestamp = 0L
@@ -80,11 +79,6 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
     // If options pressed at any time, reset alliance info
     if (gamepad1.options) {
       RobotData.allianceColor = null
-    }
-
-    if (!restoredPose) {
-      RobotData.pose?.let { follower.setPose(it) }
-      restoredPose = true
     }
 
     // Set alliance color if not previously set

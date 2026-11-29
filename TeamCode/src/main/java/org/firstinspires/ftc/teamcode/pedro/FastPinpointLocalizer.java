@@ -16,6 +16,7 @@ final class FastPinpointLocalizer extends PinpointLocalizer {
     private Pose rawAnchor;
     private Pose fieldAnchor;
     private long sequence;
+    private boolean hasFreshVelocity;
 
     FastPinpointLocalizer(HardwareMap hardware, PinpointConfig config) {
         super(hardware, config);
@@ -24,6 +25,7 @@ final class FastPinpointLocalizer extends PinpointLocalizer {
     void attach(FastTeleop session) {
         current = super.state();
         this.session = session;
+        hasFreshVelocity = true;
     }
 
     @Override
@@ -32,7 +34,14 @@ final class FastPinpointLocalizer extends PinpointLocalizer {
             super.update();
             return;
         }
-        if (!session.poseIsFresh() || sequence == session.poseSamples()) return;
+        if (!session.poseIsFresh()) {
+            if (hasFreshVelocity) {
+                current = MotionState.ofVelocity(current.pose(), Velocity.zero());
+                hasFreshVelocity = false;
+            }
+            return;
+        }
+        if (sequence == session.poseSamples()) return;
         sequence = session.poseSamples();
         double[] sample = session.snapshot;
         raw = new Pose(sample[0], sample[1], sample[2]);
@@ -46,6 +55,7 @@ final class FastPinpointLocalizer extends PinpointLocalizer {
         }
         Vector2D velocity = Vector2D.cartesian(sample[3], sample[4]).rotate(rotation);
         current = MotionState.ofVelocity(pose, new Velocity(velocity.x(), velocity.y(), sample[5]));
+        hasFreshVelocity = true;
     }
 
     @Override
@@ -62,6 +72,7 @@ final class FastPinpointLocalizer extends PinpointLocalizer {
         rawAnchor = session.poseIsFresh() ? raw : null;
         fieldAnchor = pose;
         current = MotionState.ofVelocity(pose, Velocity.zero());
+        hasFreshVelocity = false;
     }
 
     @Override

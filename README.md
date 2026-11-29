@@ -57,7 +57,7 @@ diagnostics and Android Blaze I/O require robot hardware.
 - **Biobuzz Auto**. Click **INIT**, choose Blue with **Q** or Red with **E**,
   select **HiveUp** or **HiveDown** with the arrow keys, and confirm with
   **Semicolon** (Cross/A). Click **START** when ready. STOP and switch to Teleop to
-  continue from the saved pose.
+  continue from Pinpoint's live pose.
 - **Biobuzz Teleop**. Select an alliance during INIT if you are starting
   without an auto. Drive with **W/A/S/D** and turn with **U/O**. Press **R** to
   enable auto-aim and spin up, then press **F** to shoot while driving. Press

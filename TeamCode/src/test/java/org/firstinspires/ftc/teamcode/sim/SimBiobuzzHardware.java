@@ -27,6 +27,7 @@ import org.firstinspires.ftc.teamcode.robot.HivePosition;
 import org.psilynx.psikit.core.Logger;
 import org.psilynx.psikit.core.wpi.math.Pose2d;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -62,6 +63,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     final SimMotor intake;
     final SimMotor transfer;
     private final SimVoltageSensor battery;
+    private final double flywheelShotDropRpm;
     private final Map<String, DcMotorImplEx> nextMotors = new HashMap<>();
     private final List<Wheel> wheels = new ArrayList<>();
     private long lastUpdateNanos;
@@ -85,13 +87,22 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     int hits;
 
     SimBiobuzzHardware() {
-        this(Double.parseDouble(System.getProperty("biobuzz.simBatteryVoltage", "13.0")));
+        this(Double.parseDouble(System.getProperty("biobuzz.simBatteryVoltage", "13.0")),
+                Double.parseDouble(System.getProperty("biobuzz.simFlywheelShotDropRpm", "0.0")));
     }
 
     SimBiobuzzHardware(double voltage) {
+        this(voltage, 0);
+    }
+
+    SimBiobuzzHardware(double voltage, double flywheelShotDropRpm) {
         if (!Double.isFinite(voltage) || voltage <= 0.0) {
             throw new IllegalArgumentException("Simulated battery voltage must be positive and finite");
         }
+        if (!Double.isFinite(flywheelShotDropRpm) || flywheelShotDropRpm < 0.0) {
+            throw new IllegalArgumentException("Simulated flywheel shot drop must be nonnegative and finite");
+        }
+        this.flywheelShotDropRpm = flywheelShotDropRpm;
         battery = register("voltageSensor", new SimVoltageSensor() {
             @Override public double getVoltage() { return voltage; }
         });
@@ -456,12 +467,39 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         double offsetY = TURRET_OFFSET * Math.sin(pose.theta);
         // The turret encoder measures positive angles clockwise relative to the robot.
         double bearing = pose.theta - turretAngle;
-        double launchSpeed = PROJECTILE_SPEED * flywheel.getRPM() / REFERENCE_SHOT_RPM;
+        double rpmBeforeShot = flywheel.getRPM();
+        double launchSpeed = PROJECTILE_SPEED * rpmBeforeShot / REFERENCE_SHOT_RPM;
         double vx = velocity.x - velocity.theta * offsetY + launchSpeed * Math.cos(bearing);
         double vy = velocity.y + velocity.theta * offsetX + launchSpeed * Math.sin(bearing);
         projectiles.add(new Projectile(pose.x + offsetX, pose.y + offsetY, vx, vy, runNumber));
+        if (flywheelShotDropRpm > 0) {
+            FlywheelState.setRpm(flywheel, Math.max(0.0, rpmBeforeShot - flywheelShotDropRpm));
+        }
         shots++;
         if (Math.hypot(velocity.x, velocity.y) > 1 || Math.abs(velocity.theta) > 0.1) movingShots++;
+    }
+
+    private static final class FlywheelState {
+        private static final Field RPM;
+
+        static {
+            // FTCodeSim 0.3.1-beta has no shaft impulse API. Apply the load to its physical
+            // speed so the existing encoder, current, and recovery use one shared state.
+            try {
+                RPM = SimMotor.class.getDeclaredField("rpm");
+                RPM.setAccessible(true);
+            } catch (ReflectiveOperationException failure) {
+                throw new IllegalStateException("FTCodeSim's shaft state changed. Update the flywheel load adapter.", failure);
+            }
+        }
+
+        static void setRpm(SimMotor flywheel, double rpm) {
+            try {
+                RPM.setDouble(flywheel, rpm);
+            } catch (IllegalAccessException failure) {
+                throw new IllegalStateException("Cannot apply load to the FTCodeSim flywheel.", failure);
+            }
+        }
     }
 
     private void updateProjectiles(double seconds) {

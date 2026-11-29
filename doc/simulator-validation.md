@@ -138,9 +138,20 @@ python tools\compare-drive-traces.py robot-flywheel-loaded.csv TeamCode\build\si
 ```
 
 The loaded comparison reports feed, recovery and peak RPM drop from the
-start of feed. The desktop model still omits the torque the ball takes from
-the flywheel. Use a real loaded trace to measure that RPM drop before
-calibrating the simulation.
+start of feed. Use the measured drop as a starting point for a new desktop
+export with `-PsimFlywheelShotDropRpm`. For example, to try a 300 RPM loss
+at 12.3 V:
+
+```powershell
+.\gradlew.bat :TeamCode:testDebugUnitTest --tests "*SimFlywheelTraceTest" -PexportSimFlywheelTrace "-PsimBatteryVoltage=12.3" "-PsimFlywheelShotDropRpm=300"
+```
+
+The selected value is a fixed RPM drop at ball release, with recovery from
+the existing motor model and encoder feedback. The reported drop can be
+smaller because the trace samples every 10 ms. The setting also applies to
+interactive Driver Station runs and defaults to zero pending measured calibration.
+Repeat loaded runs at competition RPM and voltage before using a measured
+value across a wider operating range.
 
 For moving-shot tuning, enter the measured horizontal projectile speed
 and the RPM of that same shot in `projectileHorizontalSpeedInPerSec` and

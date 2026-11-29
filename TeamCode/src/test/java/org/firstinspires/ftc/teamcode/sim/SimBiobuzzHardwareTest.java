@@ -15,9 +15,11 @@ import com.pedropathing.revhub.localizers.PinpointConfig;
 import com.pedropathing.revhub.localizers.PinpointLocalizer;
 import org.codeblooded.ftcodesim.ascope.boundaries.MotionVector;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
+import org.firstinspires.ftc.teamcode.robot.Shooter;
 import org.junit.Test;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
@@ -262,6 +264,75 @@ public final class SimBiobuzzHardwareTest {
         hardware.advancePhysics(0.5);
         assertEquals(0, hardware.shots);
         assertEquals("A shot launched in Auto should not count as a Teleop hit", 0, hardware.hits);
+    }
+
+    @Test public void ballLoadReducesEncoderSpeedAndCarriesIntoTheNextShot() {
+        SimBiobuzzHardware unloaded = readyToShoot(0);
+        SimBiobuzzHardware loaded = readyToShoot(600);
+        stepUntilShot(1, unloaded, loaded);
+
+        DcMotorEx motor = loaded.get(DcMotorEx.class, "ShooterMotor1");
+        assertEquals(600, unloaded.flywheel.getRPM() - loaded.flywheel.getRPM(), 1e-6);
+        assertEquals(unloaded.flywheel.getRawRevolutions(), loaded.flywheel.getRawRevolutions(), 1e-9);
+        assertEquals(loaded.flywheel.getRPM(), motor.getVelocity() * 60 / Shooter.FLYWHEEL_ENCODER_TICKS_PER_REV, 1e-6);
+        assertTrue("The slower shaft must draw more current at the same command",
+                motor.getCurrent(CurrentUnit.AMPS) > unloaded.flywheel.getCurrent(CurrentUnit.AMPS));
+        assertEquals(unloaded.flywheel.getPower(), motor.getPower(), 0);
+
+        stepUntilShot(2, unloaded, loaded);
+        assertTrue("The second shot must inherit any remaining loss from the first",
+                unloaded.flywheel.getRPM() - loaded.flywheel.getRPM() > 600);
+        double rpmAfterSecondShot = loaded.flywheel.getRPM();
+        loaded.get(Servo.class, "BlockerServo").setPosition(Shooter.BLOCKER_ENGAGED_POSITION);
+        loaded.advancePhysics(1.0);
+        assertTrue("The powered motor should recover toward its no-ball speed",
+                loaded.flywheel.getRPM() > rpmAfterSecondShot + 600);
+        assertEquals(2, loaded.shots);
+    }
+
+    @Test public void largeBallLoadCanStopTheFlywheelWithoutReversingIt() {
+        SimBiobuzzHardware hardware = readyToShoot(5000);
+        stepUntilShot(1, hardware);
+        assertEquals(0, hardware.flywheel.getRPM(), 0);
+        hardware.advancePhysics(0.005);
+        assertTrue("The shaft should accelerate forward after stalling", hardware.flywheel.getRPM() > 0);
+        assertEquals(1, hardware.shots);
+    }
+
+    @Test public void firstBallUsesPreShotSpeedAndSecondBallArrivesLaterWithLoad() {
+        SimBiobuzzHardware unloaded = readyToShoot(0);
+        SimBiobuzzHardware loaded = readyToShoot(600);
+        assertEquals("The first ball should launch at the same speed", ticksUntilHit(1, unloaded), ticksUntilHit(1, loaded));
+        assertTrue("The second ball should take longer to arrive while the wheel is recovering",
+                ticksUntilHit(2, loaded) > ticksUntilHit(2, unloaded));
+    }
+
+    private static SimBiobuzzHardware readyToShoot(double dropRpm) {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0, dropRpm);
+        hardware.drive.setPosition(new MotionVector(15, 54, 0));
+        hardware.flywheel.setPower(0.5);
+        hardware.intake.setPower(1);
+        hardware.transfer.setPower(1);
+        hardware.advancePhysics(2.0);
+        hardware.get(Servo.class, "BlockerServo").setPosition(Shooter.BLOCKER_RETRACTED_POSITION);
+        return hardware;
+    }
+
+    private static int ticksUntilHit(int hits, SimBiobuzzHardware run) {
+        int steps = 0;
+        while (steps < 200 && run.hits < hits) {
+            run.advancePhysics(0.005);
+            steps++;
+        }
+        assertEquals(hits, run.hits);
+        return steps;
+    }
+
+    private static void stepUntilShot(int shots, SimBiobuzzHardware... runs) {
+        for (int i = 0; i < 100 && runs[0].shots < shots; i++) {
+            for (SimBiobuzzHardware run : runs) run.advancePhysics(0.005);
+        }
+        for (SimBiobuzzHardware run : runs) assertEquals(shots, run.shots);
     }
 
     private static void driveForward(SimBiobuzzHardware hardware, Direction frontLeft) {

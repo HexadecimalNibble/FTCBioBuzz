@@ -64,7 +64,9 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private double deltaTime;
     private double droppedPhysicsSeconds;
     private final List<Projectile> projectiles = new ArrayList<>();
-    private double turretPower;
+    private final TurretServo leftTurret = new TurretServo();
+    private final TurretServo rightTurret = new TurretServo();
+    private long runNumber;
     double turretAngle;
     double blocker;
     private double feedTime;
@@ -142,11 +144,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         when(blockerServo.getPosition()).thenAnswer(call -> blocker);
         register("BlockerServo", blockerServo);
 
-        CRServoImplEx leftTurret = mock(CRServoImplEx.class, withSettings().stubOnly());
-        doAnswer(call -> { turretPower = call.getArgument(0); return null; })
-                .when(leftTurret).setPower(anyDouble());
-        register("LTurretServo", leftTurret);
-        register("RTurretServo", mock(CRServoImplEx.class, withSettings().stubOnly()));
+        register("LTurretServo", turretController(leftTurret));
+        register("RTurretServo", turretController(rightTurret));
         register("TurretServoEncoder1", encoder(3.2633));
         register("TurretServoEncoder2", encoder(3.3));
         DigitalChannel sensor = mock(DigitalChannel.class, withSettings().stubOnly());
@@ -162,9 +161,11 @@ final class SimBiobuzzHardware extends SimHardwareMap {
 
     void prepareOpMode(boolean autonomous) {
         pinpoint.allowAutoPlacement(autonomous);
+        runNumber++;
         if (autonomous) {
             balls = CAPACITY;
             offeredBalls = 0;
+            projectiles.clear();
         }
         shots = movingShots = hits = 0;
         droppedPhysicsSeconds = 0;
@@ -178,7 +179,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             wheel.physical.reset();
             wheel.direction = DcMotorSimple.Direction.FORWARD;
         }
-        turretPower = 0;
+        leftTurret.reset();
+        rightTurret.reset();
         feedTime = 0;
         lastFeedAction = FeedAction.NONE;
         lastUpdateNanos = 0;
@@ -277,6 +279,36 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         return servo;
     }
 
+    private static CRServoImplEx turretController(TurretServo servo) {
+        CRServoImplEx controller = mock(CRServoImplEx.class, withSettings().stubOnly());
+        doAnswer(call -> {
+            servo.direction = call.getArgument(0);
+            return null;
+        }).when(controller).setDirection(any(DcMotorSimple.Direction.class));
+        when(controller.getDirection()).thenAnswer(call -> servo.direction);
+        doAnswer(call -> {
+            double power = call.getArgument(0);
+            servo.shaftPower = Math.max(-1, Math.min(1, power)) * servo.directionSign();
+            return null;
+        }).when(controller).setPower(anyDouble());
+        when(controller.getPower()).thenAnswer(call -> servo.shaftPower * servo.directionSign());
+        return controller;
+    }
+
+    private static final class TurretServo {
+        DcMotorSimple.Direction direction = DcMotorSimple.Direction.FORWARD;
+        double shaftPower;
+
+        int directionSign() {
+            return direction == DcMotorSimple.Direction.REVERSE ? -1 : 1;
+        }
+
+        void reset() {
+            direction = DcMotorSimple.Direction.FORWARD;
+            shaftPower = 0;
+        }
+    }
+
     private AnalogInput encoder(double maxVoltage) {
         AnalogInput encoder = mock(AnalogInput.class, withSettings().stubOnly());
         when(encoder.getVoltage()).thenAnswer(call -> {
@@ -288,7 +320,10 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     }
 
     private void updateMechanisms(double seconds) {
-        turretAngle += turretPower * 4.5 * seconds;
+        // Both shafts drive one turret. Reverse shaft rotation matches a positive encoder angle.
+        // Equal effort from the two servos preserves the nominal speed of the model.
+        double combinedTurretPower = -(leftTurret.shaftPower + rightTurret.shaftPower) / 2.0;
+        turretAngle += combinedTurretPower * 4.5 * seconds;
         updateProjectiles(seconds);
         FeedAction action = feedAction();
         if (action != lastFeedAction || action == FeedAction.NONE) {
@@ -348,7 +383,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         double launchSpeed = PROJECTILE_SPEED * flywheel.getRPM() / REFERENCE_SHOT_RPM;
         double vx = velocity.x - velocity.theta * offsetY + launchSpeed * Math.cos(bearing);
         double vy = velocity.y + velocity.theta * offsetX + launchSpeed * Math.sin(bearing);
-        projectiles.add(new Projectile(pose.x + offsetX, pose.y + offsetY, vx, vy));
+        projectiles.add(new Projectile(pose.x + offsetX, pose.y + offsetY, vx, vy, runNumber));
         shots++;
         if (Math.hypot(velocity.x, velocity.y) > 1 || Math.abs(velocity.theta) > 0.1) movingShots++;
     }
@@ -361,7 +396,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             ball.age += seconds;
             for (HivePosition hive : HivePosition.values()) {
                 if (Math.hypot(ball.x - hive.getPose().x(), ball.y - hive.getPose().y()) <= HIVE_RADIUS) {
-                    hits++;
+                    if (ball.launchRun == runNumber) hits++;
                     ball.age = 2;
                     break;
                 }
@@ -382,12 +417,14 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private static final class Projectile {
         double x, y, age;
         final double vx, vy;
+        final long launchRun;
 
-        Projectile(double x, double y, double vx, double vy) {
+        Projectile(double x, double y, double vx, double vy, long launchRun) {
             this.x = x;
             this.y = y;
             this.vx = vx;
             this.vy = vy;
+            this.launchRun = launchRun;
         }
     }
 }

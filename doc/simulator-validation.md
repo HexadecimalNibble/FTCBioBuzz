@@ -44,6 +44,10 @@ recovery in Teleop and an autonomous shutdown on sustained rejection.
 Teleop pauses auto-aim and closes the feed if Pinpoint rejects a reading
 during an auto-aimed shot. After recovery, a new shoot press starts feeding.
 Manual shooting remains available during a brief rejected read.
+The desktop turret model applies both servo commands and their configured SDK
+directions. Its coupling assumes equal effort from the two servos. A ball
+still in flight when Teleop starts can finish its flight, and the Teleop hit
+counter only includes shots launched during Teleop.
 
 The simulator exercises the SDK backend. Android Blaze transactions, actual
 radio input, servo behavior, ball pickup and flywheel load remain physical

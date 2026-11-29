@@ -184,6 +184,48 @@ public final class SimBiobuzzHardwareTest {
         assertTrue(sensor.getState());
     }
 
+    @Test public void reversedTurretServoFightsTheOtherServo() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        CRServo left = hardware.get(CRServo.class, "LTurretServo");
+        CRServo right = hardware.get(CRServo.class, "RTurretServo");
+        left.setDirection(Direction.REVERSE);
+        right.setDirection(Direction.REVERSE);
+        left.setPower(0.5);
+        right.setPower(0.5);
+        hardware.advancePhysics(0.2);
+        double pairedTravel = hardware.turretAngle;
+        assertTrue(pairedTravel > 0.2);
+
+        right.setDirection(Direction.FORWARD);
+        right.setPower(0.5);
+        hardware.advancePhysics(0.2);
+        assertEquals("Opposing turret servos should not produce net motion", pairedTravel, hardware.turretAngle, 1e-9);
+
+        right.setPower(0);
+        hardware.advancePhysics(0.2);
+        assertEquals("One servo should supply half of the paired effort", pairedTravel * 1.5, hardware.turretAngle, 1e-9);
+    }
+
+    @Test public void projectileInFlightDoesNotScoreForTheNextOpMode() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        hardware.prepareOpMode(true);
+        hardware.drive.setPosition(new MotionVector(40, 54, 0));
+        hardware.flywheel.setPower(0.45);
+        hardware.advancePhysics(0.8);
+        hardware.get(Servo.class, "BlockerServo").setPosition(0.43);
+        hardware.intake.setPower(1);
+        hardware.transfer.setPower(1);
+        hardware.advancePhysics(0.23);
+        assertEquals(1, hardware.shots);
+        assertEquals(0, hardware.hits);
+
+        hardware.reset();
+        hardware.prepareOpMode(false);
+        hardware.advancePhysics(0.5);
+        assertEquals(0, hardware.shots);
+        assertEquals("A shot launched in Auto should not count as a Teleop hit", 0, hardware.hits);
+    }
+
     private static void driveForward(SimBiobuzzHardware hardware, Direction frontLeft) {
         setWheel(hardware, "LFMotor", frontLeft);
         setWheel(hardware, "RFMotor", Direction.FORWARD);

@@ -24,7 +24,10 @@ import org.firstinspires.ftc.teamcode.robot.HivePosition
 import java.util.Locale
 
 @NextTeleop(name = "Biobuzz Teleop")
-class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode {
+class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: CompetitionStopHook) :
+  NextOpMode(robot, BulkReadHook, stopHook), HexOpMode {
+  constructor(robot: BiobuzzRobot) : this(robot, CompetitionStopHook())
+
   private enum class Profile(val label: String, val depth: Int = 0, val refill: Boolean = false) {
     FAST_D2("Fast 2-deep", 2),
     FAST_D1("Fast 1-deep", 1),
@@ -105,7 +108,7 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
     }
   }
 
-  override fun end() {
+  override fun end() = stopHook.stopOnce {
     try {
       fastTeleop?.close()
     } finally {
@@ -127,8 +130,8 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
 
   override fun start() {
     if (Thread.currentThread().isInterrupted) return
-    robot.shooter.initSystem()
     started = true
+    robot.shooter.initSystem()
     if (profile.depth > 0) {
       fastTeleop = FastTeleop.prepare(hardwareMap, follower, profile.depth, profile.refill)
     }

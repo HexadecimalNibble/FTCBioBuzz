@@ -27,6 +27,9 @@ reading and the chassis state. Resetting odometry leaves the chassis in place.
 The ideal Pinpoint model also applies the configured pod directions,
 resolution and offsets to simulated pod movement. A configuration error can
 therefore move the reported pose away from the simulated physical pose.
+The same competition cleanup runs after a normal STOP or an exception. The
+desktop tests inject a Pinpoint read failure with actuators already powered
+and check the outputs before the simulator resets hardware.
 
 The simulator exercises the SDK backend. Android Blaze transactions, actual
 radio input, servo behavior, ball pickup and flywheel load remain physical

@@ -30,6 +30,7 @@ import java.util.function.BooleanSupplier;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -183,21 +184,44 @@ public final class Simulate {
     @Test(timeout = 10000)
     public void stoppingTeleopZerosOutputsWithoutSimulatorReset() throws Exception {
         startMode(new SimNextOpMode.TeleopMode());
+        runTeleopWithDriveAndShooterActive();
+        mode.stop();
+        assertOutputsNeutral();
+        mode = null;
+    }
+
+    @Test(timeout = 10000)
+    public void pinpointReadFailureWhileDrivingAndFeedingStopsTeleopOutputs() throws Exception {
+        startMode(new SimNextOpMode.TeleopMode());
+        runTeleopWithDriveAndShooterActive();
+        hardware.pinpoint.failReads();
+        IllegalStateException failure = assertThrows(IllegalStateException.class, mode::loop);
+        assertEquals("Simulated Pinpoint read failure", failure.getMessage());
+        assertOutputsNeutral();
+        mode = null;
+    }
+
+    private void runTeleopWithDriveAndShooterActive() throws Exception {
         mode.start();
         mode.gamepad1.left_stick_y = -0.5f;
         mode.gamepad2.dpad_up = true; // Manual flywheel setpoint.
         mode.gamepad2.cross = true;
-        runUntil(() -> hardware.intake.getPower() > 0 && hardware.flywheel.getPower() > 0, 1500);
-        mode.stop();
+        runUntil(() -> hardware.intake.getPower() > 0 && hardware.flywheel.getPower() > 0
+                && Math.abs(driveMotorPower("LFMotor")) > 0, 1500);
+    }
 
+    private void assertOutputsNeutral() {
         assertEquals(0.0, hardware.intake.getPower(), 0.0);
         assertEquals(0.0, hardware.transfer.getPower(), 0.0);
         assertEquals(0.0, hardware.flywheel.getPower(), 0.0);
         assertEquals(0.24, hardware.blocker, 0.0);
         for (String motor : new String[] {"LFMotor", "RFMotor", "LBMotor", "RBMotor"}) {
-            assertEquals(motor, 0.0, hardware.get(com.qualcomm.robotcore.hardware.DcMotorEx.class, motor).getPower(), 0.0);
+            assertEquals(motor, 0.0, driveMotorPower(motor), 0.0);
         }
-        mode = null;
+    }
+
+    private double driveMotorPower(String motor) {
+        return hardware.get(com.qualcomm.robotcore.hardware.DcMotorEx.class, motor).getPower();
     }
 
     @Test(timeout = 10000)
@@ -225,10 +249,20 @@ public final class Simulate {
         mode.start();
         runUntil(() -> hardware.intake.getPower() > 0 && hardware.flywheel.getPower() > 0, 5000);
         mode.stop();
-        assertEquals(0.0, hardware.intake.getPower(), 0.0);
-        assertEquals(0.0, hardware.transfer.getPower(), 0.0);
-        assertEquals(0.0, hardware.flywheel.getPower(), 0.0);
-        assertEquals(0.24, hardware.blocker, 0.0);
+        assertOutputsNeutral();
+        mode = null;
+    }
+
+    @Test(timeout = 15000)
+    public void pinpointReadFailureDuringAutoFeedLeavesOutputsNeutral() throws Exception {
+        startMode(new SimNextOpMode.AutonomousMode());
+        selectAuto(RobotAuto.HiveUp, false);
+        mode.start();
+        runUntil(() -> hardware.intake.getPower() > 0 && hardware.flywheel.getPower() > 0, 5000);
+        hardware.pinpoint.failReads();
+        IllegalStateException failure = assertThrows(IllegalStateException.class, mode::loop);
+        assertEquals("Simulated Pinpoint read failure", failure.getMessage());
+        assertOutputsNeutral();
         mode = null;
     }
 

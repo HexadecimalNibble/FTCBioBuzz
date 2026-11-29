@@ -17,7 +17,10 @@ enum class RobotAuto {
 }
 
 @NextAutonomous("Biobuzz Auto", preselectTeleop = "Biobuzz Teleop")
-class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode {
+class Auto private constructor(val robot: BiobuzzRobot, private val stopHook: CompetitionStopHook) :
+  NextOpMode(robot, BulkReadHook, stopHook), HexOpMode {
+  constructor(robot: BiobuzzRobot) : this(robot, CompetitionStopHook())
+
   var selectedAutoIndex = 0
   private val parkTiming = ParkTiming()
   private var useRustProjection = true
@@ -87,7 +90,7 @@ class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode
     checkAndSetAllianceInfo()
   }
 
-  override fun end() {
+  override fun end() = stopHook.stopOnce {
     try {
       try {
         follower.stop()

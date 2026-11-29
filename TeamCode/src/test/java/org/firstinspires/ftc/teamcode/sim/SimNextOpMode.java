@@ -64,10 +64,10 @@ public abstract class SimNextOpMode extends OpMode {
             hooks = (List<OpModeHook>) HOOKS.get(mode);
             hooks.forEach(hook -> hook.afterConstruction(mode));
         } catch (ReflectiveOperationException e) {
-            stop();
+            abort(e);
             throw new IllegalStateException("Could not bind NextFTC lifecycle hooks", e);
         } catch (RuntimeException | Error e) {
-            stop();
+            abort(e);
             throw e;
         }
     }
@@ -79,7 +79,7 @@ public abstract class SimNextOpMode extends OpMode {
             mode.disabledPeriodic();
             hooks.forEach(OpModeHook::afterDisabled);
         } catch (RuntimeException | Error e) {
-            stop();
+            abort(e);
             throw e;
         }
     }
@@ -95,7 +95,7 @@ public abstract class SimNextOpMode extends OpMode {
             started = true;
             hooks.forEach(OpModeHook::afterStart);
         } catch (RuntimeException | Error e) {
-            stop();
+            abort(e);
             throw e;
         }
     }
@@ -116,7 +116,7 @@ public abstract class SimNextOpMode extends OpMode {
                 runPeriodic();
             }
         } catch (RuntimeException | Error e) {
-            stop();
+            abort(e);
             throw e;
         }
     }
@@ -156,15 +156,35 @@ public abstract class SimNextOpMode extends OpMode {
                 mode.end();
             }
         } finally {
-            started = false;
-            try {
-                for (int i = hooks.size() - 1; i >= 0; i--) {
+            finishHooks();
+        }
+    }
+
+    private void abort(Throwable failure) {
+        // BoundNextOpMode skips beforeEnd() and end() if a lifecycle stage throws.
+        try {
+            finishHooks();
+        } catch (RuntimeException | Error cleanupFailure) {
+            failure.addSuppressed(cleanupFailure);
+        }
+    }
+
+    private void finishHooks() {
+        started = false;
+        try {
+            for (int i = hooks.size() - 1; i >= 0; i--) {
+                try {
                     hooks.get(i).afterEnd();
+                } catch (Throwable failure) {
+                    failure.printStackTrace(System.err);
                 }
-            } finally {
-                hooks = Collections.emptyList();
-                NextMotor.Companion.getMotorEventLoop().clear();
+            }
+        } finally {
+            hooks = Collections.emptyList();
+            NextMotor.Companion.getMotorEventLoop().clear();
+            try {
                 RobotController.INSTANCE.onOpModePostStop(this);
+            } finally {
                 bind(null, null, null, null);
             }
         }

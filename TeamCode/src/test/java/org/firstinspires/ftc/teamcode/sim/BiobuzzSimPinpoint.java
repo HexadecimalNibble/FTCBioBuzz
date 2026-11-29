@@ -29,6 +29,7 @@ final class BiobuzzSimPinpoint extends SimPinpoint {
     private double previousHeading;
     private double errorX;
     private double errorY;
+    private boolean failReads;
 
     BiobuzzSimPinpoint(SimulatedDrivetrain drivetrain) {
         super(drivetrain);
@@ -36,6 +37,10 @@ final class BiobuzzSimPinpoint extends SimPinpoint {
 
     void allowAutoPlacement(boolean allow) {
         placeDuringAutoInit = allow;
+    }
+
+    void failReads() {
+        failReads = true;
     }
 
     @Override public void setOffsets(double xOffset, double yOffset, DistanceUnit unit) {
@@ -58,6 +63,7 @@ final class BiobuzzSimPinpoint extends SimPinpoint {
     }
 
     @Override public void update() {
+        if (failReads) throw new IllegalStateException("Simulated Pinpoint read failure");
         super.update();
         Pose2D ground = super.getPosition();
         double heading = super.getHeading(UnnormalizedAngleUnit.RADIANS);

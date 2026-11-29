@@ -38,29 +38,39 @@ code through JNI. Use `-PsimRustProjection=false` for a separate Java-only run.
 Android USB, I2C, bulk-read cadence and stale-sample handling require separate
 Control Hub tests.
 
-## Compare a measured acceleration run
+## Compare measured acceleration and braking
 
-Run **Acceleration Measurement** on the robot on a clear floor and save the
-CSV path displayed on the Driver Station. Record the battery voltage and
-repeat for forward and strafe. Pull the CSV files from the shown directory.
+Run **Acceleration Measurement** on the robot on a clear floor. During INIT,
+use D-pad right for forward, left for strafe, or up for turn. Each run applies
+full power for 1.5 seconds, then sets zero power with braking for 0.75 seconds.
+Allow room for the complete maneuver and save the CSV displayed on the Driver
+Station. The CSV records time, command, velocity, and the Control Hub's
+battery voltage. Repeat the three motions on the same surface.
 
-From the simulator worktree, set the simulated supply to the recorded voltage
-and export using the same power and duration as the Control Hub OpMode.
-For example, for a measured 12.3 V run:
+From the simulator worktree, set the simulated supply close to the measured
+voltage and run the same measurement routine. For example, for a 12.3 V run:
 
 ```bat
 .\gradlew.bat :TeamCode:testDebugUnitTest --tests "*SimDriveTraceTest" -PexportSimDriveTrace "-PsimBatteryVoltage=12.3"
 ```
 
-The files are `TeamCode/build/sim-calibration/forward.csv` and `strafe.csv`.
-Compare each with the matching robot file. The tool samples both traces every
-10 ms, reports velocity RMSE and peak error, and exits with status 1 when a
-specified limit is exceeded. This example uses illustrative limits of 5 and
-10 in/s. Choose limits that reflect the robot's field tolerances.
+The output directory `TeamCode/build/sim-calibration/` contains `forward.csv`,
+`strafe.csv`, and `turn.csv`. Compare each with the matching robot file. The
+comparison tool samples both traces every 10 ms and reports velocity RMSE and
+peak error for each phase. Translation uses in/s, and turns use rad/s. Set
+the limits for the robot's field tolerances. This forward example uses
+illustrative limits of 5 and 10 in/s.
 
 ```bat
 python tools\compare-drive-traces.py robot-forward.csv TeamCode\build\sim-calibration\forward.csv --max-rmse 5 --max-error 10
 ```
+
+Exit status 1 means a phase exceeded either velocity limit. Exit status 2
+identifies incomplete phases, incompatible commands, or a difference in mean
+battery voltage above `--max-voltage-delta` (0.25 V by default). Older
+acceleration CSVs still compare their powered phase. Supply
+`--robot-voltage 12.3` for an older robot trace when its voltage was
+recorded separately.
 
 ## Evidence to compare before deploying
 

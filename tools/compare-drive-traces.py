@@ -1,70 +1,163 @@
-"""Compare a Control Hub acceleration trace with a simulator trace."""
+"""Compare a Control Hub drivetrain measurement with the simulator."""
 
 import argparse
 import bisect
 import csv
+from dataclasses import dataclass
 import math
 import statistics
+from typing import Optional
+
+MAX_SAMPLE_GAP = 0.12
 
 
-def read_trace(path):
-    axes = set()
-    samples = {}
+@dataclass
+class Phase:
+    duration: float
+    power: float
+    timestamps: list
+    velocities: list
+    voltages: Optional[list]
+
+
+def read_trace(path, fallback_voltage=None):
+    motions = set()
+    phase_settings = {}
+    phase_samples = {}
+    phase_starts = {}
     with open(path, newline="", encoding="utf-8-sig") as source:
-        for row in csv.DictReader(source):
+        reader = csv.DictReader(source)
+        has_phases = "phase" in (reader.fieldnames or ())
+        for row in reader:
             if row["record_type"] != "sample":
                 continue
-            axes.add(row["axis"])
-            timestamp = float(row["elapsed_seconds"])
-            velocity = float(row["velocity_inches_per_second"])
-            if not math.isfinite(timestamp) or not math.isfinite(velocity) or timestamp < 0:
-                raise ValueError(f"{path}: invalid timestamp or velocity")
-            samples[timestamp] = velocity
-    timestamps = sorted(samples)
-    if (len(axes) != 1 or len(timestamps) < 2 or timestamps[0] > 0.05
-            or timestamps[-1] < 1.5):
-        raise ValueError(f"{path}: expected one complete 1.5-second acceleration run")
-    # Reject sparse traces rather than allowing interpolation to hide long missing spans.
-    if any(b - a > 0.12 for a, b in zip(timestamps, timestamps[1:])):
-        raise ValueError(f"{path}: missing more than 120 ms between samples")
-    return axes.pop(), timestamps, [samples[t] for t in timestamps]
+            name = row["phase"] if has_phases else "powered"
+            unit = row["velocity_unit"] if has_phases else "in/s"
+            motions.add((row["axis"], unit))
+            timestamp = float(row["phase_elapsed_seconds"] if has_phases else row["elapsed_seconds"])
+            velocity = float(row["velocity"] if has_phases else row["velocity_inches_per_second"])
+            settings = (
+                (float(row["phase_duration_seconds"]), float(row["command_power"]))
+                if has_phases else (1.5, 1.0)
+            )
+            duration, power = settings
+            if (not all(map(math.isfinite, (timestamp, velocity, duration, power))) or timestamp < 0
+                    or duration <= 0 or abs(power) > 1):
+                raise ValueError(f"{path}: invalid timestamp, motion, or command")
+            previous_settings = phase_settings.setdefault(name, settings)
+            if previous_settings != settings:
+                raise ValueError(f"{path}: {name} command changed during the measurement")
+            if has_phases:
+                elapsed = float(row["elapsed_seconds"])
+                start = elapsed - timestamp
+                first_start = phase_starts.setdefault(name, start)
+                if not math.isfinite(start) or abs(start - first_start) > 2e-9:
+                    raise ValueError(f"{path}: inconsistent {name} phase clock")
+            recorded_voltage = row.get("battery_voltage")
+            voltage = float(recorded_voltage) if recorded_voltage else fallback_voltage
+            if has_phases and not recorded_voltage:
+                raise ValueError(f"{path}: missing measured battery voltage")
+            if voltage is not None and (not math.isfinite(voltage) or voltage <= 0):
+                raise ValueError(f"{path}: invalid battery voltage")
+            phase_samples.setdefault(name, {})[timestamp] = velocity, voltage
+
+    required_phases = {"powered", "braking"} if has_phases else {"powered"}
+    if len(motions) != 1 or set(phase_samples) != required_phases:
+        raise ValueError(f"{path}: expected one motion with complete {' and '.join(sorted(required_phases))} phases")
+    if has_phases:
+        transition = phase_starts["braking"] - phase_starts["powered"]
+        powered_duration = phase_settings["powered"][0]
+        if transition < powered_duration - 2e-9 or transition > powered_duration + MAX_SAMPLE_GAP:
+            raise ValueError(f"{path}: braking did not start on time")
+    motion = motions.pop()
+    if not motion[0] or motion[1] not in {"in/s", "rad/s"}:
+        raise ValueError(f"{path}: invalid motion axis or velocity unit")
+
+    phases = {}
+    for name, samples in phase_samples.items():
+        duration, power = phase_settings[name]
+        timestamps = sorted(samples)
+        if len(timestamps) < 2 or timestamps[0] > 0.05 or timestamps[-1] < duration:
+            raise ValueError(f"{path}: incomplete {name} phase")
+        if any(b - a > MAX_SAMPLE_GAP for a, b in zip(timestamps, timestamps[1:])):
+            raise ValueError(f"{path}: missing more than 120 ms between {name} samples")
+        velocities, voltages = zip(*(samples[time] for time in timestamps))
+        if name == "powered" and (power == 0 or not any(velocities)):
+            raise ValueError(f"{path}: no powered motion recorded")
+        if name == "braking" and power != 0:
+            raise ValueError(f"{path}: braking phase has nonzero command power")
+        phases[name] = Phase(duration, power, timestamps, velocities,
+                             None if any(voltage is None for voltage in voltages) else voltages)
+    return motion, phases
 
 
-def interpolate(trace, time):
-    _, timestamps, velocities = trace
+def interpolate(timestamps, values, time):
     high = bisect.bisect_left(timestamps, time)
     if timestamps[high] == time:
-        return velocities[high]
+        return values[high]
     low = high - 1
     fraction = (time - timestamps[low]) / (timestamps[high] - timestamps[low])
-    return velocities[low] + fraction * (velocities[high] - velocities[low])
+    return values[low] + fraction * (values[high] - values[low])
+
+
+def compare(name, real, sim, args):
+    if real.power != sim.power or real.duration != sim.duration:
+        raise ValueError(f"Robot and simulator must use the same {name} power and duration.")
+    start = max(real.timestamps[0], sim.timestamps[0])
+    times = [index / 100 for index in range(math.ceil(start * 100), math.floor(real.duration * 100) + 1)]
+    if len(times) < 2:
+        raise ValueError(f"Insufficient overlapping samples in the {name} phase.")
+
+    if real.voltages is None or sim.voltages is None:
+        supply = "voltage unavailable in legacy data"
+    else:
+        robot_voltage = statistics.fmean(interpolate(real.timestamps, real.voltages, time) for time in times)
+        sim_voltage = statistics.fmean(interpolate(sim.timestamps, sim.voltages, time) for time in times)
+        supply = f"robot {robot_voltage:.3f} V / sim {sim_voltage:.3f} V"
+        if abs(robot_voltage - sim_voltage) > args.max_voltage_delta:
+            raise ValueError(f"{name} voltage mismatch ({supply}, limit {args.max_voltage_delta:.3f} V).")
+
+    errors = [interpolate(sim.timestamps, sim.velocities, time) - interpolate(real.timestamps, real.velocities, time)
+              for time in times]
+    rmse = math.sqrt(statistics.fmean(error ** 2 for error in errors))
+    peak = max(abs(error) for error in errors)
+    return len(times), supply, rmse, peak
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("robot_csv", help="Control Hub Acceleration Measurement CSV")
-    parser.add_argument("sim_csv", help="Simulator CSV for the same axis and voltage")
-    parser.add_argument("--max-rmse", required=True, type=float, help="Velocity RMSE limit in in/s")
-    parser.add_argument("--max-error", required=True, type=float, help="Peak velocity error limit in in/s")
+    parser.add_argument("sim_csv", help="Simulator measurement CSV for the same axis")
+    parser.add_argument("--max-rmse", required=True, type=float, help="Per-phase velocity RMSE in in/s or rad/s")
+    parser.add_argument("--max-error", required=True, type=float, help="Per-phase peak velocity error in in/s or rad/s")
+    parser.add_argument("--max-voltage-delta", default=0.25, type=float,
+                        help="Maximum difference in mean voltage per phase (default %(default)s V)")
+    parser.add_argument("--robot-voltage", type=float, help="Measured supply voltage for older robot CSVs")
     args = parser.parse_args()
-    for limit in (args.max_rmse, args.max_error):
+    for limit in (args.max_rmse, args.max_error, args.max_voltage_delta):
         if not math.isfinite(limit) or limit < 0:
             parser.error("Error limits must be finite and nonnegative.")
+    if args.robot_voltage is not None and (not math.isfinite(args.robot_voltage) or args.robot_voltage <= 0):
+        parser.error("Robot voltage must be positive and finite.")
+
     try:
-        real = read_trace(args.robot_csv)
-        simulated = read_trace(args.sim_csv)
-        if real[0] != simulated[0]:
-            raise ValueError("Robot and simulator must use the same drive axis.")
-    except (OSError, KeyError, ValueError) as error:
+        robot_motion, real = read_trace(args.robot_csv, args.robot_voltage)
+        sim_motion, sim = read_trace(args.sim_csv)
+        if robot_motion != sim_motion:
+            raise ValueError("Robot and simulator must use the same drive axis and velocity unit.")
+        metrics = {name: compare(name, real[name], sim[name], args)
+                   for name in ("powered", "braking") if name in real and name in sim}
+    except (OSError, KeyError, TypeError, ValueError, OverflowError) as error:
         parser.error(str(error))
 
-    start = max(real[1][0], simulated[1][0])
-    times = [index / 100 for index in range(math.ceil(start * 100), 151)]
-    errors = [interpolate(simulated, time) - interpolate(real, time) for time in times]
-    rmse = math.sqrt(statistics.fmean(error ** 2 for error in errors))
-    peak = max(abs(error) for error in errors)
-    print(f"{real[0]} | {len(times)} comparisons | velocity RMSE {rmse:.3f} in/s | peak {peak:.3f} in/s")
-    return 0 if rmse <= args.max_rmse and peak <= args.max_error else 1
+    axis, unit = robot_motion
+    if "braking" not in metrics:
+        print("Legacy inputs cover the powered phase only.")
+    passed = True
+    for name, (count, supply, rmse, peak) in metrics.items():
+        print(f"{axis} | {name} | {count} comparisons | {supply} | velocity RMSE {rmse:.3f} {unit} | peak {peak:.3f} {unit}")
+        passed &= rmse <= args.max_rmse and peak <= args.max_error
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

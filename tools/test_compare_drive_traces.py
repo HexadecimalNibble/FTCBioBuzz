@@ -1,0 +1,93 @@
+import csv
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+COMPARATOR = Path(__file__).with_name("compare-drive-traces.py")
+SAMPLE_COLUMNS = [
+    "record_type", "elapsed_seconds", "axis", "phase", "phase_elapsed_seconds",
+    "phase_duration_seconds", "command_power", "velocity", "velocity_unit", "battery_voltage"
+]
+
+
+class CompareDriveTracesTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.robot = Path(folder.name) / "robot.csv"
+        self.sim = Path(folder.name) / "sim.csv"
+
+    def write_trace(self, path, *, motion="Turn (+yaw)", unit="rad/s", volts=12.3,
+                    brake_error=0, complete=True, brake_delay=0):
+        with path.open("w", newline="", encoding="utf-8") as output:
+            writer = csv.writer(output)
+            writer.writerow(SAMPLE_COLUMNS)
+            for index in range(151):
+                t = index / 100
+                writer.writerow(["sample", t, motion, "powered", t, 1.5, 1, t, unit, volts])
+            for index in range(76 if complete else 35):
+                t = index / 100
+                writer.writerow(["sample", 1.5 + brake_delay + t, motion, "braking", t,
+                                 0.75, 0, 1.5 - t + brake_error, unit, volts])
+
+    def compare(self, *options):
+        return subprocess.run(
+            [sys.executable, str(COMPARATOR), str(self.robot), str(self.sim),
+             "--max-rmse", "0.05", "--max-error", "0.10", *options],
+            capture_output=True, text=True, check=False,
+        )
+
+    def test_reports_both_phases_and_angular_units(self):
+        self.write_trace(self.robot)
+        self.write_trace(self.sim)
+        result = self.compare()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("powered | 151 comparisons", result.stdout)
+        self.assertIn("braking | 76 comparisons", result.stdout)
+        self.assertIn("RMSE 0.000 rad/s", result.stdout)
+
+    def test_braking_error_fails_when_powered_motion_matches(self):
+        self.write_trace(self.robot)
+        self.write_trace(self.sim, brake_error=0.15)
+        result = self.compare()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertRegex(result.stdout, r"powered.*RMSE 0\.000")
+        self.assertRegex(result.stdout, r"braking.*RMSE 0\.150")
+
+    def test_requires_matched_supply_even_with_identical_motion(self):
+        self.write_trace(self.robot, volts=12.0)
+        self.write_trace(self.sim, volts=13.0)
+        result = self.compare()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("voltage mismatch", result.stderr)
+        self.assertEqual(self.compare("--max-voltage-delta", "1.01").returncode, 0)
+
+    def test_refuses_truncated_and_late_braking(self):
+        self.write_trace(self.robot)
+        self.write_trace(self.sim, complete=False)
+        self.assertIn("incomplete braking", self.compare().stderr)
+        self.write_trace(self.sim, brake_delay=0.2)
+        result = self.compare()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("braking did not start on time", result.stderr)
+
+    def test_legacy_forward_input_still_compares_with_optional_measured_voltage(self):
+        with self.robot.open("w", newline="", encoding="utf-8") as output:
+            writer = csv.writer(output)
+            writer.writerow(["record_type", "axis", "elapsed_seconds", "velocity_inches_per_second"])
+            for index in range(151):
+                t = index / 100
+                writer.writerow(["sample", "Forward (+X)", t, t])
+        self.write_trace(self.sim, motion="Forward (+X)", unit="in/s")
+        result = self.compare()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Legacy inputs cover the powered phase only.", result.stdout)
+        self.assertIn("voltage unavailable in legacy data", result.stdout)
+        self.assertIn("voltage mismatch", self.compare("--robot-voltage", "11.8").stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

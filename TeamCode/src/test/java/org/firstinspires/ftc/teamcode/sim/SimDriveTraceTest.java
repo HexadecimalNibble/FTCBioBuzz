@@ -1,20 +1,26 @@
 package org.firstinspires.ftc.teamcode.sim;
 
-import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
 import org.codeblooded.ftcodesim.ascope.boundaries.MotionVector;
+import org.firstinspires.ftc.teamcode.pedro.DriveCharacterization;
+import org.firstinspires.ftc.teamcode.pedro.DriveCharacterization.Axis;
 import org.firstinspires.ftc.teamcode.pedro.PedroConstants;
-import org.firstinspires.ftc.teamcode.pedro.procedures.AccelerationMeasurementOpMode;
 import org.junit.Test;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicLong;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 public final class SimDriveTraceTest {
@@ -22,34 +28,43 @@ public final class SimDriveTraceTest {
         assumeTrue(Boolean.getBoolean("biobuzz.exportDriveTrace"));
         Path output = Paths.get(System.getProperty("biobuzz.driveTraceDirectory"));
         Files.createDirectories(output);
-        export(output.resolve("forward.csv"), "Forward (+X)", true);
-        export(output.resolve("strafe.csv"), "Strafe left (+Y)", false);
+        for (Axis axis : Axis.values()) {
+            export(output.resolve(axis.name().toLowerCase(Locale.ROOT) + ".csv"), axis);
+        }
     }
 
-    private void export(Path output, String axis, boolean forward) throws IOException {
+    @Test public void stoppingAnInProgressMeasurementClearsDrivePower() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware();
-        // Give each full-power characterization run clearance in the simulated field.
-        hardware.drive.setPosition(new MotionVector(14, 14, 0));
+        Follower follower = PedroConstants.create(hardware);
+        AtomicLong time = new AtomicLong();
+        assertFalse(DriveCharacterization.record(follower, Axis.FORWARD, hardware::getVoltage,
+                time::get, () -> time.get() < 100_000_000L, () -> {
+                    assertTrue(hardware.get(DcMotorEx.class, "LFMotor").getPower() > 0);
+                    advance(hardware, time);
+                }, new StringWriter()));
+        for (String name : new String[] {"LFMotor", "RFMotor", "LBMotor", "RBMotor"}) {
+            assertEquals(name, 0.0, hardware.get(DcMotorEx.class, name).getPower(), 0.0);
+        }
+    }
+
+    private void export(Path output, Axis axis) throws IOException {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        // Use a diagonal for translation so the full powered and braking phases fit on the field.
+        MotionVector start = axis == Axis.TURN ? new MotionVector(65, 35, 0)
+                : new MotionVector(16, 16, axis == Axis.FORWARD ? Math.PI / 4 : -Math.PI / 4);
+        hardware.drive.setPosition(start);
         Follower follower = PedroConstants.create(hardware);
         follower.setPose(Pose.zero());
-        double power = AccelerationMeasurementOpMode.TEST_POWER;
-        DrivePowers command = forward ? new DrivePowers(power, 0, 0) : new DrivePowers(0, power, 0);
-        follower.drivetrain.drive(command, false);
-        double duration = AccelerationMeasurementOpMode.TEST_DURATION_SECONDS;
-        int samples = (int) Math.ceil(duration / 0.01);
-        double step = duration / samples;
+        AtomicLong time = new AtomicLong();
         try (BufferedWriter csv = Files.newBufferedWriter(output)) {
-            csv.write("record_type,elapsed_seconds,axis,velocity_inches_per_second,battery_voltage\n");
-            for (int index = 0; index <= samples; index++) {
-                if (index > 0) hardware.advancePhysics(step);
-                follower.localizer.update();
-                double velocity = forward ? follower.localizer.twist().toVector2D().x()
-                        : follower.localizer.twist().toVector2D().y();
-                csv.write(String.format(Locale.ROOT, "sample,%.9f,%s,%.9f,%.3f%n",
-                        index * step, axis, velocity, hardware.getVoltage()));
-            }
-        } finally {
-            follower.drivetrain.stop();
+            assertTrue(DriveCharacterization.record(follower, axis, hardware::getVoltage, time::get,
+                    () -> true, () -> advance(hardware, time), csv));
         }
+    }
+
+    private static void advance(SimBiobuzzHardware hardware, AtomicLong time) {
+        long stepMillis = DriveCharacterization.SAMPLE_INTERVAL_MS;
+        hardware.advancePhysics(stepMillis * 0.001);
+        time.addAndGet(stepMillis * 1_000_000);
     }
 }

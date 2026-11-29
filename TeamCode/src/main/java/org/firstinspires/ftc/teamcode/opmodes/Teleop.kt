@@ -10,6 +10,7 @@ import dev.nextftc.robot.opmode.NextTeleop
 import dev.nextftc.units.RotationsPerMinute
 import dev.nextftc.units.degrees
 import dev.nextftc.units.rpm
+import com.qualcomm.robotcore.util.RobotLog
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.AllianceColor
 import org.firstinspires.ftc.teamcode.BioBuzzConstants
@@ -26,6 +27,7 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
   lateinit var shooterController: NewCommandGamepad
   val follower = PedroConstants.create(hardwareMap, true, null, BuildConfig.PEDRO_FAST_TELEOP)
   private var fastTeleop: FastTeleop? = null
+  private var fastProfileStarted = false
   private var lastPoseSamples = 0L
   private var poseRate = 0.0
   private var lastGamepadTimestamp = 0L
@@ -78,7 +80,7 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
       fastTeleop?.close()
     } finally {
       try {
-        if (fastTeleop != null) {
+        if (fastProfileStarted) {
           robot.shooter.nativeTeleop = null
           robot.shooter.stopShooter()
         }
@@ -94,7 +96,14 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
     }
     try {
       PedroConstants.startBlaze(follower)
-      fastTeleop?.refresh()
+      fastProfileStarted = BuildConfig.PEDRO_FAST_TELEOP
+      fastTeleop?.let { session ->
+        if (!session.activate()) {
+          session.close()
+          fastTeleop = null
+          RobotLog.ww("BioBuzzBlazeTiming", "Native Teleop unavailable. Using SDK localization and shooter.")
+        }
+      }
       robot.shooter.nativeTeleop = fastTeleop?.takeIf { it.hasNativeShooter() }
     } catch (failure: Throwable) {
       try {
@@ -332,6 +341,7 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
       lastShooterUpdates = shooterUpdates
       lastLongestPeriod = longestPeriod
       lastLongestSubmission = longestSubmission
+      fast?.reportTiming(driveRate, gamepadRate, poseRate, shooterRate, longestPeriod, longestSubmission)
       timingWindow = now
       driveUpdates = 0
       longestPeriod = 0L

@@ -1,0 +1,1065 @@
+diff --git a/src/control/hardware.rs b/src/control/hardware.rs
+index 738194d..5c4664f 100644
+--- a/src/control/hardware.rs
++++ b/src/control/hardware.rs
+@@ -1,6 +1,6 @@
+ use std::cmp::PartialEq;
+ use std::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicPtr, AtomicU32, AtomicU8, Ordering};
+-use std::sync::{Mutex, OnceLock};
++use std::sync::{Arc, Mutex, OnceLock};
+ use std::time::{Duration, Instant};
+ use atomptr::AtomPtr;
+ use crossbeam_channel::{bounded, unbounded, Receiver, RecvTimeoutError, Sender};
+@@ -16,6 +16,7 @@ use crate::serialization::lynx_commands::lynx_commands::{DcMotorRunMode, DcMotor
+ use crate::serialization::packet::{Packet, Packets};
+ use crate::{HUB_0, HUB_1};
+ use crate::sdk_proxy::send_proxy::register_packet;
++use crate::threads::tracked_io::{TrackedIo, TrackedWrite};
+ use crate::sdk_proxy::send_proxy::register_packets;
+ use crate::serialization::command::Command;
+ 
+@@ -199,6 +200,20 @@ impl LynxHub {
+         log::trace!("lynx writing packet {}", packet);
+         self.prepare_send_packet(packet)
+     }
++    /// Reserve a reference before enqueueing a time-critical read on a directly connected hub.
++    pub fn prepare_tracked_lynx_packet(
++        &'static self, command: crate::serialization::lynx_commands::base_lynx_command::LynxCommand,
++        io: &Arc<TrackedIo>, deadline: Instant,
++    ) -> Option<(Packet, u8)> {
++        if self.is_over_rs.is_some() || io.is_cancelled() { return None; }
++        let now = Instant::now();
++        let id = self.get_proxy().reserve_tracked_reference(now)?;
++        let command = LynxCommand(LynxCommandData { module: &self.module, command });
++        let mut packet = Packet::new_full(command, self.module.module_addr, 0, id, id);
++        packet.tracked = Some(TrackedWrite { io: io.clone(), queued: now, deadline });
++        Some((packet, id))
++    }
++
+     pub fn send_lynx_packets(&'static self, lynx_command: Vec<crate::serialization::lynx_commands::base_lynx_command::LynxCommand>) -> Option<()> {
+         let packets: Vec<Packet> = lynx_command.into_iter().map(|it| {
+             let resp = LynxCommand(LynxCommandData { module: &self.module, command: it });
+@@ -242,6 +257,11 @@ impl LynxHub {
+         self.send_motor_commands_i16(&out_power)
+     }
+     pub fn send_motor_commands_i16(&'static self, power: &[Option<i16>]) -> Option<()> {
++        // A rejected batch must not suppress a later single-port write via the cache.
++        if power.len() > self.last_motor_powers.len() { return None; }
++        if self.is_over_rs.is_some() {
++            return (!power.iter().any(Option::is_some)).then_some(());
++        }
+         let packets: Vec<crate::serialization::lynx_commands::base_lynx_command::LynxCommand> = power.into_iter().enumerate().filter_map(|(i, power)| {
+             let power = if let Some(it) = power {*it} else {
+                 return None;
+diff --git a/src/control/robot.rs b/src/control/robot.rs
+index 1f95169..1fb325b 100644
+--- a/src/control/robot.rs
++++ b/src/control/robot.rs
+@@ -214,6 +214,8 @@ impl Robot {
+         }
+     }
+     fn handle_packet(&self, data: Packet) {
++        let reference = data.reference_number;
++        let received_at = data.received_at();
+         match &data.payload_data {
+             //Ack(_) => {/*ignore this. that's literally the _entire_ point of this project*/},
+             _ => {
+@@ -225,7 +227,7 @@ impl Robot {
+                     }
+                     Some(it) => {
+                         for x in 0..self.hub_0_handlers.len() {
+-                            Self::catch_user_function(|| self.hub_0_handlers[x].lock().expect("failed to lock hub0 handler").update(&self, &it),
++                            Self::catch_user_function(|| self.hub_0_handlers[x].lock().expect("failed to lock hub0 handler").update_with_reference(&self, &it, reference, received_at),
+                                                       || format!("hub 0 handler {}", x), &self.telemetry);
+                         }
+                         None
+@@ -250,7 +252,7 @@ impl Robot {
+                     }
+                     Some(it) => {
+                         for x in 0..self.hub_1_handlers.len() {
+-                            Self::catch_user_function(|| self.hub_1_handlers[x].lock().expect("failed to lock hub1 handler").update(&self, &it),
++                            Self::catch_user_function(|| self.hub_1_handlers[x].lock().expect("failed to lock hub1 handler").update_with_reference(&self, &it, reference, received_at),
+                                                       || format!("hub 1 handler {}", x), &self.telemetry);
+                         }
+                         None
+@@ -374,6 +376,11 @@ pub trait GamepadHandler: Send + UnwindSafe {
+ }
+ pub trait BulkReadHandler: Send + UnwindSafe {
+     fn update(&mut self, robot: &Robot, data: &LynxGetBulkDataResponseData);
++    fn update_with_reference(&mut self, robot: &Robot, data: &LynxGetBulkDataResponseData,
++        _reference: u8, _received_at: std::time::Instant,
++    ) {
++        self.update(robot, data);
++    }
+ }
+ pub trait PropertyHandler: Send + UnwindSafe {
+     fn update(&mut self, robot: &Robot, key: &str, value: &str);
+diff --git a/src/sdk_proxy/message_refs.rs b/src/sdk_proxy/message_refs.rs
+new file mode 100644
+index 0000000..7988294
+--- /dev/null
++++ b/src/sdk_proxy/message_refs.rs
+@@ -0,0 +1,60 @@
++use std::sync::Mutex;
++use std::time::{Duration, Instant};
++
++pub(crate) type MessageList = Mutex<Vec<Instant>>;
++
++// Keep a tracked reference out of circulation through its deadline and late-reply window.
++const TRACKED_HOLD: Duration = Duration::from_millis(100);
++const MIN_IDLE: Duration = Duration::from_millis(32);
++
++pub(crate) fn reserve_tracked_packet(
++    messages: &MessageList,
++    now: Instant,
++    mut sdk_owns: impl FnMut(u8) -> bool,
++) -> Option<u8> {
++    let mut messages = messages.lock().expect("could not lock MessageList");
++    // Leave room for ordinary SDK and actuator traffic even under load.
++    if messages.iter().filter(|time| **time <= now).take(17).count() < 17 {
++        return None;
++    }
++    let (id, _) = messages.iter().copied().enumerate()
++        .filter(|(id, time)| now.saturating_duration_since(*time) >= MIN_IDLE && !sdk_owns(wire_id(*id)))
++        .min_by_key(|(_, time)| *time)?;
++    messages[id] = now + TRACKED_HOLD;
++    Some(wire_id(id))
++}
++
++pub(crate) fn register_packet_in(messages: &mut [Instant], now: Instant) -> (u8, Duration) {
++    let (id, oldest) = messages.iter().copied().enumerate().min_by_key(|(_, time)| *time)
++        .expect("message list cannot be empty");
++    messages[id] = now;
++    (wire_id(id), now.saturating_duration_since(oldest))
++}
++
++// Lynx reserves zero. Each link has 255 usable message numbers.
++fn wire_id(index: usize) -> u8 {
++    (index + 1) as u8
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn tracked_reservations_skip_sdk_references_and_survive_wraparound() {
++        let now = Instant::now();
++        let messages = Mutex::new(vec![now - MIN_IDLE; 32]);
++        assert_eq!(reserve_tracked_packet(&messages, now, |id| id == 1), Some(2));
++        let mut slots = messages.lock().unwrap();
++        for step in 0..64 {
++            let at = now + Duration::from_micros(step + 1);
++            assert_ne!(register_packet_in(&mut slots, at).0, 2);
++        }
++        drop(slots);
++        assert!(reserve_tracked_packet(&messages, now + Duration::from_millis(1), |_| false).is_none());
++        assert_eq!(wire_id(0), 1);
++        assert_eq!(wire_id(254), 255);
++        let later = now + TRACKED_HOLD + MIN_IDLE;
++        assert_eq!(reserve_tracked_packet(&messages, later, |id| id != 2), Some(2));
++    }
++}
+diff --git a/src/sdk_proxy/mod.rs b/src/sdk_proxy/mod.rs
+index 68dfde2..cfaded0 100644
+--- a/src/sdk_proxy/mod.rs
++++ b/src/sdk_proxy/mod.rs
+@@ -1,3 +1,4 @@
+ pub mod proxy;
+ pub(crate) mod send_proxy;
++pub(crate) mod message_refs;
+ pub(crate) mod read_proxy;
+\ No newline at end of file
+diff --git a/src/sdk_proxy/proxy.rs b/src/sdk_proxy/proxy.rs
+index 6b59cfe..275a830 100644
+--- a/src/sdk_proxy/proxy.rs
++++ b/src/sdk_proxy/proxy.rs
+@@ -7,7 +7,8 @@ use crossbeam_channel::{unbounded, Receiver, Sender};
+ use crate::control::hardware::LynxHub;
+ use crate::control::robot::{Interceptor, Robot};
+ use crate::sdk_proxy::read_proxy::generate_read_sdk_proxy;
+-use crate::sdk_proxy::send_proxy::{generate_write_sdk_proxy, MessageList};
++use crate::sdk_proxy::send_proxy::generate_write_sdk_proxy;
++use crate::sdk_proxy::message_refs::{MessageList, reserve_tracked_packet};
+ use crate::serialization::packet::{Packet, Packets};
+ use crate::threads::timing_analyzer::TimingAnalyzer;
+ 
+@@ -53,6 +54,12 @@ impl Proxy {
+             message_list
+         })
+     }
++    pub(crate) fn reserve_tracked_reference(&self, now: Instant) -> Option<u8> {
++        let mut sdk = self.ftc_packets.lock().expect("SDK reference lock");
++        sdk.retain(|entry| now.saturating_duration_since(entry.sent_time) < Duration::from_secs(1));
++        reserve_tracked_packet(&self.message_list, now, |id| sdk.iter().any(|entry| entry.new_id == id))
++    }
++
+     ///returns whether the packet was actually sent
+     pub fn write(&self, packet: Packet, wait: Option<&'static LynxHub>) -> bool {
+         log::trace!("data from java received! ref num:{}", packet.reference_number);
+diff --git a/src/sdk_proxy/send_proxy.rs b/src/sdk_proxy/send_proxy.rs
+index 743193b..77013b8 100644
+--- a/src/sdk_proxy/send_proxy.rs
++++ b/src/sdk_proxy/send_proxy.rs
+@@ -1,31 +1,21 @@
+-use std::sync::{Arc, Mutex, MutexGuard};
++use std::sync::{Arc, Mutex};
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::{panic, thread, vec};
+ use std::time::{Duration, Instant};
+ use crossbeam_channel::{select, unbounded, Receiver, Sender};
+ use crate::sdk_proxy::proxy::IdTransform;
++use crate::sdk_proxy::message_refs::{MessageList, register_packet_in};
+ use crate::serialization::command::Command;
+ use crate::serialization::lynx_commands::base_lynx_command::LynxCommand;
+ use crate::serialization::packet::{Packet, Packets};
+ use crate::telemetry::telemetry::get_allowed_to_send_dangerous_packets;
+ 
+-pub(crate) type MessageList = Mutex<Vec<Instant>>;
+-fn register_packet_0(current_things: &mut MutexGuard<Vec<Instant>>) -> u8 {
+-    let mut x = 0usize;
+-    let mut old = Instant::now();
+-    for i in 0..current_things.len() {
+-        if current_things[i] < old {
+-            x = i;
+-            old = current_things[i];
+-        }
+-    }
+-    log::trace!("got oldest id: {}", x);
+-    if current_things[x].elapsed() < Duration::from_millis(4) {
+-        log::info!("used id {} just {} ns ago!", x, current_things[x].elapsed().as_nanos());
++fn register_packet_0(current_things: &mut [Instant]) -> u8 {
++    let (id, elapsed) = register_packet_in(current_things, Instant::now());
++    if elapsed < Duration::from_millis(4) {
++        log::debug!("Lynx reference {} was reused after {} ns", id, elapsed.as_nanos());
+     }
+-    //just use the oldest one. this will... probably work
+-    current_things[x] = Instant::now();
+-    x as u8
++    id
+ }
+ pub(crate) fn register_packet(mg: &MessageList) -> u8 {
+     let mut current_things = mg.lock().expect("could not lock MessageList");
+@@ -92,6 +82,7 @@ fn do_proxy(regular_rx: &Receiver<Packets>, ftcsdk_rx: &Receiver<Packet>, curren
+         recv(ftcsdk_rx) -> msg => {
+             let mut packet = msg.expect("could not receive from ftcsdk tx");
+             log::trace!("ftc write proxy: got FTC packet, msg num:{}, ref num:{}", packet.message_number, packet.reference_number);
++            let mut lock = packets_to_watch.lock().unwrap();
+             let x = register_packet(&current_things);
+             let transform = IdTransform {
+                 old_id: packet.message_number,
+@@ -109,8 +100,9 @@ fn do_proxy(regular_rx: &Receiver<Packets>, ftcsdk_rx: &Receiver<Packet>, curren
+             packet.reference_number = transform.new_id;
+             packet.message_number = transform.new_id; //TODO: determine if this is... a good idea
+             packet.checksum = packet.checksum(); //set checksum whoops
+-            let mut lock = packets_to_watch.lock().unwrap();
++            lock.retain(|entry| entry.sent_time.elapsed() < Duration::from_secs(1));
+             lock.push(transform);
++            drop(lock);
+             to_write.send(packet.into()).unwrap();
+         }
+     };
+diff --git a/src/serialization/commands.rs b/src/serialization/commands.rs
+index f2a7f46..7df3a50 100644
+--- a/src/serialization/commands.rs
++++ b/src/serialization/commands.rs
+@@ -56,7 +56,7 @@ impl CommandData for AckData {
+     fn from_bytes(id: u16, data: &[u8], _: u8) -> Option<Self> {
+         if Self::command_number(id) == StandardCommands::ACK as u16 {
+             Some(Self {
+-                attention_required: data[0] != 0,
++                attention_required: *data.first()? != 0,
+             })
+         } else {
+             None
+@@ -150,7 +150,7 @@ impl CommandData for NackData {
+     fn from_bytes(id: u16, data: &[u8], _: u8) -> Option<Self> {
+         if Self::command_number(id) == StandardCommands::NACK as u16 {
+             Some(Self {
+-               reason_code: data[0]
++               reason_code: *data.first()?
+             })
+         } else {
+             None
+diff --git a/src/serialization/i2c_comms/i2c_device.rs b/src/serialization/i2c_comms/i2c_device.rs
+index 6937074..7d3eec9 100644
+--- a/src/serialization/i2c_comms/i2c_device.rs
++++ b/src/serialization/i2c_comms/i2c_device.rs
+@@ -67,7 +67,16 @@ pub trait I2CDevice<T, R> : Send + Sync + UnwindSafe + RefUnwindSafe where R: In
+             true
+         } else { false }
+     }
++    fn decode_read(&self, _: u8, data: Vec<u8>) -> Option<T> {
++        Some(T::from((self.get_read_mode(), data)))
++    }
+     fn try_interpret_response(&mut self, packet: Packet) -> I2CDeviceResult<T> {
++        self.interpret_legacy_response(packet)
++    }
++    fn interpret_legacy_response(&mut self, packet: Packet) -> I2CDeviceResult<T> {
++        if packet.src_module_addr != self.get_location().0.module.module_addr {
++            return I2CDeviceResult::Packet(packet);
++        }
+         log::trace!("trying to interpret i2c data... from packet rn{} {:?}", packet.reference_number, packet);
+         if self.is_pif(packet.reference_number) {
+             if let Command::LynxCommand(cmd) = &packet.payload_data {
+@@ -76,10 +85,10 @@ pub trait I2CDevice<T, R> : Send + Sync + UnwindSafe + RefUnwindSafe where R: In
+                     let resp = if let Command::LynxCommand(it) = packet.payload_data && let LynxCommand::LynxI2CReadStatusQueryResponse(it) = it.command {
+                         it
+                     } else {panic!("wierdness has happened")};
+-                    let mode = self.get_read_mode();
+-                    let data = T::from((mode, resp.data));
+-                    //log::trace!("i2c packet {} was data! {:?}", packet.reference_number, data);
+-                    return I2CDeviceResult::Data(data);
++                    return match self.decode_read(resp.i2c_status, resp.data) {
++                        Some(data) => I2CDeviceResult::Data(data),
++                        None => I2CDeviceResult::Nack("Invalid I2C read response".into()),
++                    };
+                 }
+             } else if let Command::Nack(reason) = &packet.payload_data {
+                 log::trace!("got i2c PIF {} w/ NACK", packet.reference_number);
+@@ -111,6 +120,9 @@ pub trait I2CDevice<T, R> : Send + Sync + UnwindSafe + RefUnwindSafe where R: In
+ }
+ pub trait I2CDeviceHandler<Device, T, R>: Send + Sync + UnwindSafe + RefUnwindSafe where Device: I2CDevice<T, R>, R: Into<u8>, T: From<(u8, Vec<u8>)> {
+     fn handle(&mut self, robot: &Robot, device: &mut Box<Device>, data: &T);
++    fn handle_with_timestamp(&mut self, robot: &Robot, device: &mut Box<Device>, data: &T, _received_at: Instant) {
++        self.handle(robot, device, data);
++    }
+ }
+ pub(crate) struct I2CDevicePair<Device, T, R> where Device: I2CDevice<T, R>, R: Into<u8>, T: From<(u8, Vec<u8>)> {
+     pub(crate) device: Box<Device>,
+@@ -121,10 +133,11 @@ pub(crate) trait I2CConsumer: Send + Sync + UnwindSafe + RefUnwindSafe {
+ }
+ impl<Device, T, R> I2CConsumer for I2CDevicePair<Device, T, R> where Device: I2CDevice<T, R>, R: Into<u8>, T: From<(u8, Vec<u8>)> {
+     fn maybe_consume_packet(&mut self, robot: &Robot, packet: Packet) -> Option<Packet> {
++        let received_at = packet.received_at();
+         match self.device.try_interpret_response(packet) {
+             I2CDeviceResult::Data(it) => {
+                 for i in &mut self.handlers {
+-                    i.handle(robot, &mut self.device, &it);
++                    i.handle_with_timestamp(robot, &mut self.device, &it, received_at);
+                 }
+                 None
+             },
+diff --git a/src/serialization/i2c_comms/mod.rs b/src/serialization/i2c_comms/mod.rs
+index 8c404e0..2f8d7a2 100644
+--- a/src/serialization/i2c_comms/mod.rs
++++ b/src/serialization/i2c_comms/mod.rs
+@@ -1,3 +1,4 @@
+ pub mod pinpoint_i2c;
++mod pinpoint_poll;
+ pub mod i2c_device;
+ pub mod octoquad_i2c;
+\ No newline at end of file
+diff --git a/src/serialization/i2c_comms/pinpoint_i2c.rs b/src/serialization/i2c_comms/pinpoint_i2c.rs
+index 0b5453d..361cf5f 100644
+--- a/src/serialization/i2c_comms/pinpoint_i2c.rs
++++ b/src/serialization/i2c_comms/pinpoint_i2c.rs
+@@ -9,6 +9,8 @@ use crossbeam_channel::Sender;
+ use num_enum::{IntoPrimitive, TryFromPrimitive};
+ use crate::control::hardware::{Direction, LynxHub};
+ use crate::serialization::command::Command;
++use crate::serialization::command_data::CommandData;
++use crate::serialization::command_utils::RESPONSE_BIT;
+ use crate::serialization::i2c_comms::i2c_device::{I2CDevice, I2CDeviceResult, ToLeBytes};
+ use crate::serialization::lynx_commands::base_lynx_command::LynxCommand;
+ use crate::serialization::lynx_commands::lynx_commands::{LynxI2CReadStatusQueryCommandData, LynxI2CWriteReadMultipleBytesCommandData};
+@@ -16,13 +18,17 @@ use crate::serialization::packet::Packet;
+ use PinpointRegister::*;
+ use crate::get_prop;
+ use crate::threads::scheduler::schedule_packet;
++use crate::threads::tracked_io::TrackedIo;
++use super::pinpoint_poll::{Poll, Reply, Request, SNAPSHOT_BYTES, valid_snapshot};
++pub use super::pinpoint_poll::PinpointPollStats;
+ 
+ pub struct PinpointI2C {
+     hub: &'static LynxHub,
+     bus: u8,
+     i2c_addr: u8,
+     packets_in_flight: Arc<Mutex<Vec<u8>>>,
+-    pub mistake_alert_sender: Option<Sender<Instant>>
++    pub mistake_alert_sender: Option<Sender<Instant>>,
++    managed: Option<Arc<Mutex<Poll>>>
+ }
+ impl I2CDevice<PinpointSnapshot, PinpointRegister> for PinpointI2C {
+     fn get_location(&self) -> (&'static LynxHub, u8, u8) {
+@@ -36,6 +42,77 @@ impl I2CDevice<PinpointSnapshot, PinpointRegister> for PinpointI2C {
+     fn get_read_mode(&self) -> u8 {
+         0
+     }
++
++    fn decode_read(&self, status: u8, data: Vec<u8>) -> Option<PinpointSnapshot> {
++        PinpointSnapshot::checked(status, &data)
++    }
++
++    fn try_interpret_response(&mut self, packet: Packet) -> I2CDeviceResult<PinpointSnapshot> {
++        let Some(poll) = &self.managed else {
++            return self.interpret_legacy_response(packet);
++        };
++        if packet.src_module_addr != self.hub.module.module_addr {
++            return I2CDeviceResult::Packet(packet);
++        }
++        let mut snapshot = None;
++        let reply = match &packet.payload_data {
++            Command::Ack(_) => Reply::Ack,
++            Command::Nack(reason) if matches!(reason.reason_code, 40 | 41) => Reply::Pending,
++            Command::Nack(_) => Reply::Failed,
++            Command::LynxCommand(command) => match &command.command {
++                LynxCommand::LynxI2CReadStatusQueryResponse(result) => {
++                    snapshot = PinpointSnapshot::checked(result.i2c_status, &result.data);
++                    if snapshot.is_some() { Reply::Data } else { Reply::InvalidData }
++                }
++                LynxCommand::LynxUnknownCommand(_) => {
++                    let query = LynxI2CReadStatusQueryCommandData { i2c_bus: self.bus };
++                    let expected = query.to_packet_id() | RESPONSE_BIT;
++                    if self.hub.module.is_module_response(packet.packet_id) == Some(expected) {
++                        Reply::InvalidData
++                    } else {
++                        Reply::Other
++                    }
++                }
++                _ => Reply::Other,
++            },
++            _ => Reply::Other,
++        };
++        match poll.lock().expect("Pinpoint poll lock").receive(packet.received_at(), packet.reference_number, reply) {
++            Some(true) => I2CDeviceResult::Data(snapshot.expect("validated Pinpoint reply")),
++            Some(false) => I2CDeviceResult::Nack(String::new()),
++            None => I2CDeviceResult::Packet(packet),
++        }
++    }
++}
++
++#[derive(Clone)]
++pub struct ManagedPinpointPoller {
++    state: Arc<Mutex<Poll>>,
++    hub: &'static LynxHub,
++    bus: u8,
++    start: LynxCommand,
++    io: Arc<TrackedIo>,
++}
++
++impl ManagedPinpointPoller {
++    pub fn tick(&self, now: Instant) {
++        if self.io.is_cancelled() { return; }
++        self.state.lock().expect("Pinpoint poll lock").tick(now, |request, deadline| {
++            let command = match request {
++                Request::Start => self.start.clone(),
++                Request::Status => LynxCommand::LynxI2CReadStatusQueryCommand(
++                    LynxI2CReadStatusQueryCommandData { i2c_bus: self.bus }),
++            };
++            let (packet, id) = self.hub.prepare_tracked_lynx_packet(command, &self.io, deadline)?;
++            // The poll lock stays held until the reference is recorded.
++            self.hub.send_prepared_packet(packet);
++            Some(id)
++        });
++    }
++
++    pub fn stats(&self) -> PinpointPollStats {
++        self.state.lock().expect("Pinpoint poll lock").stats
++    }
+ }
+ impl PinpointI2C {
+     const IN_TO_MM: f32 = 25.4;
+@@ -45,9 +122,16 @@ impl PinpointI2C {
+             bus,
+             i2c_addr,
+             packets_in_flight: Arc::new(Mutex::new(vec![])),
+-            mistake_alert_sender: None
++            mistake_alert_sender: None,
++            managed: None
+         }
+     }
++    pub fn managed_poller(&mut self, io: Arc<TrackedIo>) -> ManagedPinpointPoller {
++        let state = Arc::new(Mutex::new(Poll::new(Instant::now())));
++        self.managed = Some(state.clone());
++        ManagedPinpointPoller { state, hub: self.hub, bus: self.bus, start: self.get_read_lynx_command(), io }
++    }
++
+     fn get_2nd_delay() -> Option<u64> {
+         match get_prop("pinpoint2ndDelay") {
+             None => { Some(1010) }
+@@ -65,7 +149,7 @@ impl PinpointI2C {
+         LynxCommand::LynxI2CWriteReadMultipleBytesCommand(LynxI2CWriteReadMultipleBytesCommandData {
+             i2c_bus: self.bus,
+             i2c_addr_7bit: self.i2c_addr,
+-            bytes_to_read: 40,
++            bytes_to_read: SNAPSHOT_BYTES as u8,
+             i2c_start_addr: 18,//magic value idk
+         })
+     }
+@@ -87,6 +171,7 @@ impl PinpointI2C {
+             i2c_addr: self.i2c_addr,
+             packets_in_flight: self.packets_in_flight.clone(),
+             mistake_alert_sender: None,
++            managed: None,
+         };
+         Box::new(move || {
+             pin.fire_bulk_read_request();
+@@ -164,6 +249,10 @@ pub struct PinpointSnapshot {
+ }
+ impl PinpointSnapshot {
+     const MM_TO_IN: f32 = 1f32/25.4f32;
++    fn checked(status: u8, data: &[u8]) -> Option<Self> {
++        valid_snapshot(status, data.len()).then(|| Self::new(data))
++    }
++
+     fn new(data: &[u8]) -> PinpointSnapshot {
+         let device_status = i32::from_le_bytes(data[0..4].try_into().unwrap());
+         let loop_time = i32::from_le_bytes(data[4..8].try_into().unwrap());
+diff --git a/src/serialization/i2c_comms/pinpoint_poll.rs b/src/serialization/i2c_comms/pinpoint_poll.rs
+new file mode 100644
+index 0000000..6822985
+--- /dev/null
++++ b/src/serialization/i2c_comms/pinpoint_poll.rs
+@@ -0,0 +1,197 @@
++use std::time::{Duration, Instant};
++
++pub(super) const SNAPSHOT_BYTES: usize = 40;
++
++pub(super) fn valid_snapshot(status: u8, len: usize) -> bool {
++    // The low nibble encodes the Lynx I2C operation status.
++    status & 0x0f == 0 && len == SNAPSHOT_BYTES
++}
++
++const TIMEOUT: Duration = Duration::from_millis(24);
++const RETRY_DELAY: Duration = Duration::from_millis(1);
++const FAILURE_DELAY: Duration = Duration::from_millis(3);
++const MAX_QUERIES: u8 = 4;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) enum Request {
++    Start,
++    Status,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) enum Reply {
++    Ack,
++    Pending,
++    Failed,
++    Data,
++    InvalidData,
++    Other,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Phase {
++    Idle,
++    Waiting { id: u8, request: Request, sent: Instant },
++    Query,
++}
++
++#[derive(Default, Clone, Copy)]
++pub struct PinpointPollStats {
++    pub timeouts: u64,
++    pub rejected: u64,
++    pub retries: u64,
++}
++
++pub(super) struct Poll {
++    phase: Phase,
++    next: Instant,
++    deadline: Instant,
++    queries: u8,
++    pub(super) stats: PinpointPollStats,
++}
++
++impl Poll {
++    pub(super) fn new(now: Instant) -> Self {
++        Self {
++            phase: Phase::Idle,
++            next: now,
++            deadline: now,
++            queries: 0,
++            stats: PinpointPollStats::default(),
++        }
++    }
++
++    pub(super) fn tick(&mut self, now: Instant, mut send: impl FnMut(Request, Instant) -> Option<u8>) {
++        if self.phase != Phase::Idle && now >= self.deadline {
++            self.stats.timeouts += 1;
++            self.finish(now, FAILURE_DELAY);
++        }
++        if now < self.next {
++            return;
++        }
++        let (request, deadline) = match self.phase {
++            Phase::Idle => (Request::Start, now + TIMEOUT),
++            Phase::Query => (Request::Status, self.deadline),
++            Phase::Waiting { .. } => return,
++        };
++        if let Some(id) = send(request, deadline) {
++            self.deadline = deadline;
++            self.queries += u8::from(request == Request::Status);
++            self.phase = Phase::Waiting { id, request, sent: now };
++        }
++    }
++
++    // None leaves an unrelated packet for other consumers. Some(true) publishes a pose.
++    pub(super) fn receive(&mut self, now: Instant, id: u8, reply: Reply) -> Option<bool> {
++        let Phase::Waiting { id: expected, request, sent } = self.phase else { return None };
++        if now < sent || id != expected || reply == Reply::Other {
++            return None;
++        }
++        if now >= self.deadline {
++            self.stats.timeouts += 1;
++            self.finish(now, FAILURE_DELAY);
++            return Some(false);
++        }
++        match (request, reply) {
++            (Request::Start, Reply::Ack) => {
++                self.phase = Phase::Query;
++                self.next = now + RETRY_DELAY;
++            }
++            (Request::Status, Reply::Pending) if self.queries < MAX_QUERIES => {
++                self.stats.retries += 1;
++                self.phase = Phase::Query;
++                self.next = now + RETRY_DELAY;
++            }
++            (Request::Status, Reply::Data) => {
++                self.finish(now, Duration::ZERO);
++                return Some(true);
++            }
++            (Request::Status, Reply::Ack) | (Request::Start, Reply::Data | Reply::InvalidData) => return None,
++            _ => {
++                self.stats.rejected += 1;
++                self.finish(now, FAILURE_DELAY);
++            }
++        }
++        Some(false)
++    }
++
++    fn finish(&mut self, now: Instant, delay: Duration) {
++        self.phase = Phase::Idle;
++        self.next = now + delay;
++        self.queries = 0;
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn validates_fixed_layout_and_device_transfer_status() {
++        assert!(valid_snapshot(0, 40));
++        assert!(valid_snapshot(0x80, 40));
++        assert!(!valid_snapshot(1, 40));
++        assert!(!valid_snapshot(0, 39));
++        assert!(!valid_snapshot(0, 41));
++    }
++
++    #[test]
++    fn checks_reference_and_reply_phase_before_publishing() {
++        let now = Instant::now();
++        let mut poll = Poll::new(now);
++        poll.tick(now, |request, _| { assert_eq!(request, Request::Start); Some(255) });
++        assert_eq!(poll.receive(now, 1, Reply::Ack), None);
++        assert_eq!(poll.receive(now, 255, Reply::Data), None);
++        assert_eq!(poll.receive(now, 255, Reply::Ack), Some(false));
++        poll.tick(now, |_, _| panic!("status query must wait"));
++        let next = now + RETRY_DELAY;
++        poll.tick(next, |request, _| { assert_eq!(request, Request::Status); Some(1) });
++        assert_eq!(poll.receive(next, 255, Reply::Data), None);
++        assert_eq!(poll.receive(now, 1, Reply::Data), None);
++        assert_eq!(poll.receive(next, 1, Reply::Data), Some(true));
++        assert_eq!(poll.receive(next, 1, Reply::Data), None);
++    }
++
++    #[test]
++    fn bounds_retries_and_restarts_after_terminal_failure() {
++        let now = Instant::now();
++        let mut poll = Poll::new(now);
++        poll.tick(now, |_, _| Some(255));
++        poll.receive(now, 255, Reply::Ack);
++        for id in 1..=MAX_QUERIES {
++            let at = now + RETRY_DELAY * u32::from(id);
++            poll.tick(at, |request, _| { assert_eq!(request, Request::Status); Some(id) });
++            assert_eq!(poll.receive(at, id, Reply::Pending), Some(false));
++        }
++        assert_eq!(poll.stats.retries, u64::from(MAX_QUERIES - 1));
++        assert_eq!(poll.stats.rejected, 1);
++        poll.tick(now + RETRY_DELAY * u32::from(MAX_QUERIES), |_, _| panic!("failure backoff"));
++        poll.tick(now + RETRY_DELAY * u32::from(MAX_QUERIES) + FAILURE_DELAY, |request, _| {
++            assert_eq!(request, Request::Start);
++            Some(9)
++        });
++    }
++
++    #[test]
++    fn timeout_rejects_late_data_and_bad_data_never_publishes() {
++        let now = Instant::now();
++        let mut poll = Poll::new(now);
++        poll.tick(now, |_, _| Some(1));
++        poll.receive(now, 1, Reply::Ack);
++        poll.tick(now + RETRY_DELAY, |_, _| Some(2));
++        let timeout = now + TIMEOUT;
++        assert_eq!(poll.receive(timeout, 2, Reply::Data), Some(false));
++        assert_eq!(poll.stats.timeouts, 1);
++        let restart = timeout + FAILURE_DELAY;
++        poll.tick(restart, |_, _| Some(3));
++        poll.receive(restart, 3, Reply::Ack);
++        let status = restart + RETRY_DELAY;
++        poll.tick(status, |_, _| Some(4));
++        assert_eq!(poll.receive(status, 4, Reply::InvalidData), Some(false));
++        assert_eq!(poll.stats.rejected, 1);
++        let again = status + FAILURE_DELAY;
++        poll.tick(again, |_, _| Some(5));
++        assert_eq!(poll.receive(again, 5, Reply::Failed), Some(false));
++        assert_eq!(poll.stats.rejected, 2);
++    }
++}
+diff --git a/src/serialization/lynx_commands/lynx_commands.rs b/src/serialization/lynx_commands/lynx_commands.rs
+index 18411c5..7ea3782 100644
+--- a/src/serialization/lynx_commands/lynx_commands.rs
++++ b/src/serialization/lynx_commands/lynx_commands.rs
+@@ -281,7 +281,7 @@ impl CommandData for LynxGetBulkDataResponseData {
+     }
+ 
+     fn from_bytes(id: u16, data: &[u8], dest_addr: u8) -> Option<Self> {
+-        if id == (0 | RESPONSE_BIT) {
++        if id == (0 | RESPONSE_BIT) && data.len() == 34 {
+             let digital_inputs = data[0];//read 1 byte
+             let positions = Self::read_i32s(data, 1, 4);//read 16 bytes
+             let motor_status = data[17];//read 1
+@@ -658,8 +658,10 @@ impl CommandData for LynxI2CReadStatusQueryResponseData {
+     }
+     fn from_bytes(id: u16, data: &[u8], _: u8) -> Option<Self> {
+         if id == (41 | RESPONSE_BIT) {
+-            let len = data[1] as usize;
+-            Some(LynxI2CReadStatusQueryResponseData { i2c_status: data[0], data: Vec::from(&data[2..2+len]) })
++            let len = usize::from(*data.get(1)?);
++            let bytes = data.get(2..)?;
++            if bytes.len() != len { return None; }
++            Some(LynxI2CReadStatusQueryResponseData { i2c_status: data[0], data: bytes.to_vec() })
+         } else { None }
+     }
+     fn get_bytes_len(&self) -> usize {
+diff --git a/src/serialization/packet.rs b/src/serialization/packet.rs
+index f7a303c..5d3d8d2 100644
+--- a/src/serialization/packet.rs
++++ b/src/serialization/packet.rs
+@@ -15,8 +15,10 @@ pub fn bytes_equal(a: &[u8], b: &[u8]) -> bool {
+         })
+         .is_none();
+ }
+-#[derive(Clone, PartialEq)]
++#[derive(Clone)]
+ pub struct Packet {
++    received_at: Option<std::time::Instant>,
++    pub(crate) tracked: Option<crate::threads::tracked_io::TrackedWrite>,
+     pub packet_length: u16,
+     pub dest_module_addr: u8,
+     pub src_module_addr: u8,
+@@ -33,6 +35,20 @@ pub struct Packet {
+     pub payload_data: Command,
+     pub checksum: u8,
+ }
++// Host timing does not change the wire identity of a packet.
++impl PartialEq for Packet {
++    fn eq(&self, other: &Self) -> bool {
++        self.packet_length == other.packet_length
++            && self.dest_module_addr == other.dest_module_addr
++            && self.src_module_addr == other.src_module_addr
++            && self.message_number == other.message_number
++            && self.reference_number == other.reference_number
++            && self.packet_id == other.packet_id
++            && self.payload_data == other.payload_data
++            && self.checksum == other.checksum
++    }
++}
++
+ impl Display for Packet {
+     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+         write!(f,
+@@ -54,8 +70,14 @@ impl Debug for Packet {
+     }
+ }
+ impl Packet {
++    pub(crate) fn received_at(&self) -> std::time::Instant {
++        self.received_at.unwrap_or_else(std::time::Instant::now)
++    }
++
+     pub(crate) fn null() -> Packet {
+         Packet {
++            received_at: None,
++            tracked: None,
+             packet_length: 0,
+             dest_module_addr: 0,
+             src_module_addr: 0,
+@@ -74,6 +96,8 @@ impl Packet {
+         let packet_id = command.to_packet_id();
+         let packet_length = (11 + command.get_bytes_len()) as u16;
+         let mut packet = Packet {
++            received_at: None,
++            tracked: None,
+             packet_length,
+             dest_module_addr,
+             src_module_addr,
+@@ -90,12 +114,14 @@ impl Packet {
+         bytes_equal(&data[0..2], &FRAME_BYTES)
+     }
+     pub fn from_data(data: &[u8]) -> Option<Packet> {
+-        if !Self::is_start(data) {
++        let received_at = std::time::Instant::now();
++        if data.len() < 11 || !Self::is_start(data) {
+             //check 0,1
+             return None;
+         }
+         let len_bytes = data[2..4].try_into().expect("could not convert bytes type 0");
+         let len = u16::from_le_bytes(len_bytes); //2,3
++        if !(11..=data.len()).contains(&(len as usize)) { return None; }
+         let dest_module_addr = u8::from_le_bytes([data[4]]); //4
+         let src_module_addr = u8::from_le_bytes([data[5]]); //5
+         let message_number = u8::from_le_bytes([data[6]]); //6
+@@ -116,6 +142,8 @@ impl Packet {
+         } //all except checksum byte are checked against checksum byte
+         let command = Command::from_bytes(packet_id, &data[10..len as usize - 1], src_module_addr, dest_module_addr);
+         let packet = Packet {
++            received_at: Some(received_at),
++            tracked: None,
+             packet_length: len,
+             dest_module_addr,
+             src_module_addr,
+@@ -221,6 +249,10 @@ impl Into<Packets> for Packet {
+     }
+ }
+ impl Packet {
++    pub(crate) fn admit_write(&self, now: std::time::Instant) -> bool {
++        self.tracked.as_ref().is_none_or(|tracked| tracked.admit(now))
++    }
++
+     pub fn conv_byte_vec(mut packets: Packets) -> Vec<u8> {
+         let mut first: Vec<u8> = packets.remove(0).into();
+         for i in packets.into_iter() {
+diff --git a/src/threads/mod.rs b/src/threads/mod.rs
+index f4d0e5e..3c21ce0 100644
+--- a/src/threads/mod.rs
++++ b/src/threads/mod.rs
+@@ -5,3 +5,4 @@ pub mod timing_analyzer;
+ pub(crate) mod scheduler;
+ pub mod usb_handler;
+ pub mod repeating_scheduler;
++pub mod tracked_io;
+diff --git a/src/threads/read.rs b/src/threads/read.rs
+index 99f9625..631857b 100644
+--- a/src/threads/read.rs
++++ b/src/threads/read.rs
+@@ -72,6 +72,10 @@ where
+         //log::info!("read 3");
+         let num_to_read = u16::from_le_bytes(reading.as_slice()[2..4].try_into().expect("could not convert bytes type"));
+         //log::info!("reading {} bytes", num_to_read);
++        if num_to_read < 11 {
++            locked = false;
++            continue;
++        }
+         if reading.len() < num_to_read as usize {
+             reading.resize(num_to_read as usize, 0);
+         }
+diff --git a/src/threads/send.rs b/src/threads/send.rs
+index 520fb60..276029e 100644
+--- a/src/threads/send.rs
++++ b/src/threads/send.rs
+@@ -36,13 +36,16 @@ where
+             let mut lens = [(Instant::now(), 0usize); 100];
+             let mut lens_id = 0usize;
+             while running.load(Ordering::SeqCst) {
+-                let x = match write_receiver.recv() {
++                let mut x = match write_receiver.recv() {
+                     Ok(it) => it,
+                     Err(it) => {
+                         log::info!("RECV ERROR: {}", it);
+                         return;
+                     }
+                 };
++                let now = Instant::now();
++                x.retain(|packet| packet.admit_write(now));
++                if x.is_empty() { continue; }
+                 log::trace!(
+                     "writing {} packets: ref num:{} len:{}, command:{}",
+                     x.len(),
+diff --git a/src/threads/tracked_io.rs b/src/threads/tracked_io.rs
+new file mode 100644
+index 0000000..e5d92ed
+--- /dev/null
++++ b/src/threads/tracked_io.rs
+@@ -0,0 +1,70 @@
++use std::sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}};
++use std::time::Instant;
++
++#[derive(Default, Debug)]
++pub struct TrackedIo {
++    cancelled: AtomicBool,
++    written: AtomicU64,
++    dropped: AtomicU64,
++    peak_wait_us: AtomicU64,
++}
++
++impl TrackedIo {
++    pub fn cancel(&self) {
++        self.cancelled.store(true, Ordering::Release);
++    }
++
++    pub fn is_cancelled(&self) -> bool {
++        self.cancelled.load(Ordering::Acquire)
++    }
++
++    /// Cumulative writes and drops, plus the queue delay peak since the last read.
++    pub fn stats(&self) -> (u64, u64, u64) {
++        (
++            self.written.load(Ordering::Relaxed),
++            self.dropped.load(Ordering::Relaxed),
++            self.peak_wait_us.swap(0, Ordering::Relaxed),
++        )
++    }
++}
++
++#[derive(Clone, Debug)]
++pub(crate) struct TrackedWrite {
++    pub(crate) io: Arc<TrackedIo>,
++    pub(crate) queued: Instant,
++    pub(crate) deadline: Instant,
++}
++
++impl TrackedWrite {
++    pub(crate) fn admit(&self, now: Instant) -> bool {
++        if now >= self.deadline || self.io.is_cancelled() {
++            self.io.dropped.fetch_add(1, Ordering::Relaxed);
++            return false;
++        }
++        self.io.written.fetch_add(1, Ordering::Relaxed);
++        self.io.peak_wait_us.fetch_max(
++            now.saturating_duration_since(self.queued).as_micros() as u64,
++            Ordering::Relaxed,
++        );
++        true
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::time::Duration;
++
++    #[test]
++    fn expired_and_cancelled_writes_do_not_enter_the_port() {
++        let now = Instant::now();
++        let io = Arc::new(TrackedIo::default());
++        let request = TrackedWrite { io: io.clone(), queued: now, deadline: now + Duration::from_millis(2) };
++        assert!(request.admit(now + Duration::from_millis(1)));
++        assert!(!request.admit(request.deadline));
++        io.cancel();
++        assert!(!request.admit(now));
++        assert_eq!(io.stats(), (1, 2, 1000));
++        assert_eq!(io.stats(), (1, 2, 0));
++    }
++}
+diff --git a/src/threads/usb_handler.rs b/src/threads/usb_handler.rs
+index 4493f98..9f6c8f8 100644
+--- a/src/threads/usb_handler.rs
++++ b/src/threads/usb_handler.rs
+@@ -13,7 +13,7 @@ use std::rc::Rc;
+ use std::sync::atomic::Ordering;
+ use std::task::ready;
+ use std::thread;
+-use std::time::Duration;
++use std::time::{Duration, Instant};
+ use spin_sleep::sleep;
+ 
+ pub fn start_usb_write_thread() -> Sender<Packets> {
+@@ -36,7 +36,10 @@ pub fn start_usb_write_thread() -> Sender<Packets> {
+     tx
+ }
+ fn do_write_thread(env: &mut Env, tx: &mut Receiver<Packets>, class: &JClass, vec: &mut Vec<u8>) {
+-    let packets = tx.recv().expect("packet write thread no channel");
++    let mut packets = tx.recv().expect("packet write thread no channel");
++    let now = Instant::now();
++    packets.retain(|packet| packet.admit_write(now));
++    if packets.is_empty() { return; }
+     let packets_len = packets.len();
+     let mut bytes = 0;
+     let mut buf = vec.as_mut_slice();
+@@ -67,11 +70,12 @@ pub fn start_usb_read_thread() -> Receiver<Packet> {
+             let blazeftc_class = load_class(env, &class_loader, "dev.anygeneric.blazeftc.BlazeFTC");
+             const LEN: usize = 1024;
+             let mut bytes = [0u8; LEN];
++            let mut scratch = [0i8; LEN];
+             let bytes_buffer = env.new_byte_array(LEN).expect("could not make direct byte buffer!");
+             let mut assume_locked = false;
+             log::info!("usb read thread entering loop...");
+             loop {
+-                let pack: Option<Packet> = do_read_thread(env, &blazeftc_class, &mut bytes, &bytes_buffer, &mut assume_locked);
++                let pack: Option<Packet> = do_read_thread(env, &blazeftc_class, &mut bytes, &mut scratch, &bytes_buffer, &mut assume_locked);
+                 match pack {
+                     None => {log::info!("usb read thread derailed!!!"); assume_locked = false;}
+                     Some(it) => {tx.send(it).expect("usb read could not send");}
+@@ -82,12 +86,12 @@ pub fn start_usb_read_thread() -> Receiver<Packet> {
+     });
+     rx
+ }
+-fn do_read_thread(env: &mut Env, blazeftc: &JClass, vec: &mut [u8], bytes: &JByteArray, assume_lock: &mut bool) -> Option<Packet> {
++fn do_read_thread(env: &mut Env, blazeftc: &JClass, vec: &mut [u8], scratch: &mut [jbyte], bytes: &JByteArray, assume_lock: &mut bool) -> Option<Packet> {
+     let mut pos = 0;
+     if !*assume_lock {
+         while pos <= 1 {
+             while pos == 0 {
+-                do_read(env, blazeftc, vec, bytes, 0, 1);
++                do_read(env, blazeftc, vec, scratch, bytes, 0, 1);
+                 if vec[pos] == FRAME_BYTES[0] {
+                     log::info!("usb read good byte 1: {}", vec[0]);
+                     pos = 1;
+@@ -95,7 +99,7 @@ fn do_read_thread(env: &mut Env, blazeftc: &JClass, vec: &mut [u8], bytes: &JByt
+                     log::info!("usb read bad byte 1: {}", vec[0]);
+                 }
+             }
+-            do_read(env, blazeftc, vec, bytes, 1, 1);
++            do_read(env, blazeftc, vec, scratch, bytes, 1, 1);
+             if vec[pos] == FRAME_BYTES[1] {
+                 pos = 2;
+             } else {
+@@ -107,28 +111,22 @@ fn do_read_thread(env: &mut Env, blazeftc: &JClass, vec: &mut [u8], bytes: &JByt
+         *assume_lock = true;
+     }
+     //either the next two bytes (the length, a u16), or all four if we were already locked
+-    do_read(env, blazeftc, vec, bytes, pos, 4 - pos);
++    do_read(env, blazeftc, vec, scratch, bytes, pos, 4 - pos);
+     let packet_len = u16::from_le_bytes(vec[2..4].try_into().expect("could not convert bytes type")) as usize;
+-    do_read(env, blazeftc, vec, bytes, 4, (packet_len - 4));
+-    let pack = Packet::from_data(&vec[0..packet_len]);
+-    println!("USB READ PACKET!!! {:?}", pack);
+-    pack
++    if !(11..=vec.len()).contains(&packet_len) { return None; }
++    do_read(env, blazeftc, vec, scratch, bytes, 4, packet_len - 4);
++    Packet::from_data(&vec[..packet_len])
+ }
+-fn do_read(env: &mut Env, blaze: &JClass, vec: &mut [u8], bytes: &JByteArray, pos: usize, len: usize) {
+-    let mut tmp_vec = Vec::with_capacity(len);
++fn do_read(env: &mut Env, blaze: &JClass, vec: &mut [u8], scratch: &mut [jbyte], bytes: &JByteArray, pos: usize, len: usize) {
++    let scratch = &mut scratch[..len];
+     match env.call_static_method(blaze,
+                                      jni_str!("readFromUsbExact"),
+                                      jni_sig!("([BII)V"),
+                                      &[JValue::Object(bytes), JValue::Int(pos as jint), JValue::Int(len as jint)])
+-        .map(|_| {
+-            let mut jb = vec![0 as jbyte; len];
+-            bytes.get_region(env, pos as jsize, &mut jb)?;
+-            Ok(jb)
+-        }).flatten() {
+-        Ok(it) => {
+-            for i in 0..len {
+-                tmp_vec.push(it[i] as u8);
+-                vec[pos + i] = it[i] as u8
++        .and_then(|_| bytes.get_region(env, pos as jsize, scratch)) {
++        Ok(()) => {
++            for (out, &byte) in vec[pos..pos + len].iter_mut().zip(scratch.iter()) {
++                *out = byte as u8;
+             }
+         }
+         Err(it) => {
+@@ -138,5 +136,4 @@ fn do_read(env: &mut Env, blaze: &JClass, vec: &mut [u8], bytes: &JByteArray, po
+             panic!("Failure while: {}", "USB Read Thread")
+         }
+     }
+-    println!("just read from usb bytes: {:?}", tmp_vec)
+ }
+\ No newline at end of file

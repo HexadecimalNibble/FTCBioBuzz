@@ -1,4 +1,5 @@
 [workspace]
+exclude = ["build/blaze_ftc"]
 
 [package]
 name = "pedro-blaze"
@@ -10,7 +11,7 @@ name = "blaze_ftc_quickstart"
 crate-type = ["cdylib"]
 
 [dependencies]
-blaze_ftc = { git = "https://github.com/owenpmckenna/blaze_ftc", rev = "42d8dcf472503321f25aec967a55992512c152a2" }
+blaze_ftc = { path = "build/blaze_ftc" }
 jni = "0.21.1"
 pedro-core = { path = "../pedro-core" }
 

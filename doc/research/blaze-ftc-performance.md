@@ -1,6 +1,6 @@
 # BlazeFTC performance research for FTCBioBuzz
 
-Research baseline: FTCBioBuzz `f3e29fe`, BlazeFTC Rust `42d8dcf472503321f25aec967a55992512c152a2`, Blaze Java `0.1.67`, FTC SDK `12.0.0`, NextFTC Suite robot `0.3.0`. The Blaze Git pin matched upstream HEAD when checked. The reported 57 Hz is an earlier Biobuzz Teleop measurement. ADB showed no connected device during this audit, so the Fast Teleop APK has no measured hardware baseline here. [FTCBioBuzz native pin](../../native/pedro-blaze/Cargo.toml) · [Java dependencies](../../gradle/libs.versions.toml) · [SDK dependency](../../build.dependencies.gradle) · [Blaze pin](https://github.com/owenpmckenna/blaze_ftc/commit/42d8dcf472503321f25aec967a55992512c152a2)
+Research baseline: FTCBioBuzz `f3e29fe`, BlazeFTC Rust `42d8dcf472503321f25aec967a55992512c152a2`, Blaze Java `0.1.67`, FTC SDK `12.0.0`, NextFTC Suite robot `0.3.0`. The Blaze Git pin matched upstream HEAD when checked. The reported 57 Hz is an earlier Biobuzz Teleop measurement. ADB showed no connected device during this audit, so the Fast Teleop APK has no measured hardware baseline here. [FTCBioBuzz native pin](../../native/blaze-patches/upstream.properties) · [Java dependencies](../../gradle/libs.versions.toml) · [SDK dependency](../../build.dependencies.gradle) · [Blaze pin](https://github.com/owenpmckenna/blaze_ftc/commit/42d8dcf472503321f25aec967a55992512c152a2)
 
 ## Verified limits
 

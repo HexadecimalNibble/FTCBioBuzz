@@ -267,6 +267,7 @@ pub extern "system" fn Java_org_ftcbiobuzz_pedro_BlazeControl_writeDrive(
 }
 
 mod fast_teleop;
+mod bulk_replies;
 
 fn initialize_java_callbacks(robot: &mut Robot) {
     if let Ok(mut hubs) = DRIVE_HUBS.lock() {

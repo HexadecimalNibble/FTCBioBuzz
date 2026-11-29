@@ -1,3 +1,10 @@
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
+
+abstract class PreparePedroBlazeSource extends DefaultTask {
+    @Inject abstract ExecOperations getExecOperations()
+}
+
 def rustRoot = rootProject.layout.projectDirectory.dir('native')
 def rustNdk = providers.gradleProperty('pedroNdkVersion').orElse('27.3.13750724')
 def enableBlaze = providers.gradleProperty('pedroBlaze').map { it.toBoolean() }.getOrElse(false)
@@ -6,6 +13,16 @@ android.buildFeatures.buildConfig = true
 android.defaultConfig.buildConfigField 'boolean', 'PEDRO_BLAZE', enableBlaze.toString()
 def fastTeleop = enableBlaze && providers.gradleProperty('pedroFastTeleop').map { it.toBoolean() }.getOrElse(false)
 android.defaultConfig.buildConfigField 'boolean', 'PEDRO_FAST_TELEOP', fastTeleop.toString()
+def bulkDepth = providers.gradleProperty('pedroBulkDepth').getOrElse('2')
+if (!(bulkDepth in ['1', '2'])) {
+    throw new GradleException('pedroBulkDepth must be 1 or 2')
+}
+android.defaultConfig.buildConfigField 'int', 'PEDRO_BULK_DEPTH', bulkDepth
+def bulkRefill = providers.gradleProperty('pedroBulkRefill').getOrElse('scheduler')
+if (!(bulkRefill in ['scheduler', 'reply'])) {
+    throw new GradleException('pedroBulkRefill must be scheduler or reply')
+}
+android.defaultConfig.buildConfigField 'boolean', 'PEDRO_BULK_REFILL_ON_REPLY', (bulkRefill == 'reply').toString()
 
 def registerNative = { String taskName, String outputName, String work, List<String> cargoArgs ->
     def output = layout.buildDirectory.dir("generated/${outputName}/jniLibs")
@@ -14,7 +31,7 @@ def registerNative = { String taskName, String outputName, String work, List<Str
         workingDir rustRoot.dir(work).asFile
         inputs.files(fileTree(rustRoot.asFile) {
             include '**/Cargo.toml', '**/Cargo.lock', '**/rust-toolchain.toml', '**/src/**/*.rs'
-            exclude '**/target/**'
+            exclude '**/target/**', 'pedro-blaze/build/**'
         })
         inputs.property('ndkVersion', rustNdk)
         outputs.dir(output)
@@ -23,9 +40,63 @@ def registerNative = { String taskName, String outputName, String work, List<Str
             '--platform', '24', '-o', output.get().asFile.absolutePath, 'build', '--release', '--locked'] + cargoArgs)
     }
     tasks.named('preBuild').configure { dependsOn(build) }
+    build
 }
 
 registerNative('buildPedroAndroid', 'pedro', '.', ['-p', 'pedro-android'])
 if (enableBlaze) {
-    registerNative('buildPedroBlaze', 'pedro-blaze', 'pedro-blaze', [])
+    def patchDir = rustRoot.dir('blaze-patches')
+    def pinFile = patchDir.file('upstream.properties').asFile
+    def patch = patchDir.file('transport.patch').asFile
+    def source = rustRoot.dir('pedro-blaze/build/blaze_ftc').asFile
+    def gitCache = rustRoot.dir('pedro-blaze/build/upstream.git').asFile
+    def prepare = tasks.register('preparePedroBlazeSource', PreparePedroBlazeSource) {
+        def execOps = execOperations
+        inputs.files(pinFile, patch)
+        outputs.dir(source)
+        doLast {
+            def pin = new Properties()
+            pinFile.withInputStream { pin.load(it) }
+            def revision = pin.getProperty('revision')
+            def url = pin.getProperty('url')
+            if (!(revision ==~ /[0-9a-f]{40}/) || !url) {
+                throw new GradleException('Blaze upstream properties must supply a full revision and URL')
+            }
+            if (!new File(gitCache, 'HEAD').isFile()) {
+                execOps.exec { commandLine 'git', 'init', '--bare', gitCache.absolutePath }
+            }
+            def exists = execOps.exec {
+                commandLine 'git', '--git-dir', gitCache.absolutePath, 'cat-file', '-e', revision + '^{commit}'
+                ignoreExitValue true
+                errorOutput = new ByteArrayOutputStream()
+            }
+            if (exists.exitValue != 0) {
+                if (gradle.startParameter.offline) {
+                    throw new GradleException('The pinned Blaze source is uncached. Build once without --offline.')
+                }
+                execOps.exec {
+                    commandLine 'git', '--git-dir', gitCache.absolutePath, 'fetch', '--depth=1', '--no-tags', url, revision
+                }
+            }
+            def archive = new File(temporaryDir, 'blaze_ftc.zip')
+            execOps.exec {
+                commandLine 'git', '--git-dir', gitCache.absolutePath, 'archive', '--format=zip',
+                    "--output=${archive.absolutePath}", revision
+            }
+            project.sync {
+                from project.zipTree(archive)
+                into source
+            }
+            execOps.exec {
+                workingDir source
+                commandLine 'git', '--git-dir', gitCache.absolutePath, '--work-tree', source.absolutePath,
+                    'apply', '--whitespace=nowarn', patch.absolutePath
+            }
+        }
+    }
+    registerNative('buildPedroBlaze', 'pedro-blaze', 'pedro-blaze', []).configure {
+        dependsOn(prepare)
+        inputs.files(pinFile, patch)
+        inputs.dir(source)
+    }
 }

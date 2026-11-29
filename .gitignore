@@ -23,6 +23,7 @@ out/
 # Gradle files
 .gradle/
 build/
+/TeamCode/sim-logs/
 
 # Local configuration file (sdk path, etc)
 local.properties

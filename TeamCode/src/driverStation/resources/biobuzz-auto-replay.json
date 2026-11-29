@@ -1,0 +1,49 @@
+{
+  "hubs": [
+    {
+      "width": 1050,
+      "height": 720,
+      "state": {
+        "sidebar": {
+          "width": 270,
+          "expanded": ["/RealOutputs", "/RealOutputs/Mecanum", "/RealOutputs/OpModeControls"]
+        },
+        "tabs": {
+          "selected": 1,
+          "tabs": [
+            {
+              "type": 0,
+              "title": "",
+              "controller": null,
+              "controllerUUID": "biobuzz-replay-documentation",
+              "renderer": null,
+              "controlsHeight": 0
+            },
+            {
+              "type": 2,
+              "title": "Biobuzz Auto Replay",
+              "controller": {
+                "sources": [
+                  {
+                    "type": "robot",
+                    "logKey": "RealOutputs/Mecanum/position ftc coords (m)",
+                    "logType": "Pose2d",
+                    "visible": true,
+                    "options": { "bumpers": "#f2bd32" }
+                  }
+                ],
+                "field": "FTC:2026-2027 Field",
+                "orientation": 0,
+                "size": "large"
+              },
+              "controllerUUID": "biobuzz-replay-field",
+              "renderer": null,
+              "controlsHeight": 120
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "satellites": []
+}

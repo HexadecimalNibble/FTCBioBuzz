@@ -296,8 +296,10 @@ class Shooter : Mechanism {
     shooterPIDOn = false
     val fast = nativeTeleop
     if (fast != null) fast.shooterTarget(0.0, 0.0, 0.0, 0.0)
-    else shooterMotor1.throttle = 0.0
-//    shooterMotor2.throttle = 0.0
+    else {
+      shooterMotor1.throttle = 0.0
+      shooterMotor1.update()
+    }
   }
 
   fun setShooterVelocity(velocity: AngularVelocity) {
@@ -343,72 +345,72 @@ class Shooter : Mechanism {
     return atan2(sin(angle), cos(angle))
   }
 
-//  /**
-//   * Calculates the time needed for a projectile to intercept a stationary
-//   * target while the shooter is moving.
-//   *
-//   * Returns null when no positive, finite interception time exists.
-//   *
-//   * All velocities must use compatible units.
-//   */
-//  private fun calculateInterceptTime(
-//    dx: Double,
-//    dy: Double,
-//    velocityX: Double,
-//    velocityY: Double,
-//    projectileSpeed: Double
-//  ): Double? {
-//    val a =
-//      velocityX * velocityX +
-//          velocityY * velocityY -
-//          projectileSpeed * projectileSpeed
-//
-//    val b = -2.0 * (dx * velocityX + dy * velocityY)
-//    val c = dx * dx + dy * dy
-//
-//    if (!a.isFinite() || !b.isFinite() || !c.isFinite()) {
-//      return null
-//    }
-//
-//    // Already at the target.
-//    if (c <= 1e-12) {
-//      return 0.0
-//    }
-//
-//    // Handle the approximately linear case.
-//    if (abs(a) < 1e-9) {
-//      if (abs(b) < 1e-9) {
-//        return null
-//      }
-//
-//      val time = -c / b
-//      return time.takeIf { it > 0.0 && it.isFinite() }
-//    }
-//
-//    val discriminant = b * b - 4.0 * a * c
-//
-//    if (discriminant < 0.0 || !discriminant.isFinite()) {
-//      return null
-//    }
-//
-//    val sqrtDiscriminant = sqrt(discriminant)
-//    val denominator = 2.0 * a
-//
-//    val time1 = (-b - sqrtDiscriminant) / denominator
-//    val time2 = (-b + sqrtDiscriminant) / denominator
-//
-//    var bestTime = Double.POSITIVE_INFINITY
-//
-//    if (time1 > 0.0 && time1.isFinite()) {
-//      bestTime = time1
-//    }
-//
-//    if (time2 > 0.0 && time2.isFinite() && time2 < bestTime) {
-//      bestTime = time2
-//    }
-//
-//    return bestTime.takeIf { it.isFinite() }
-//  }
+  /**
+   * Calculates the time needed for a projectile to intercept a stationary
+   * target while the shooter is moving.
+   *
+   * Returns null when no positive, finite interception time exists.
+   *
+   * All velocities must use compatible units.
+   */
+  private fun calculateInterceptTime(
+    dx: Double,
+    dy: Double,
+    velocityX: Double,
+    velocityY: Double,
+    projectileSpeed: Double
+  ): Double? {
+    val a =
+      velocityX * velocityX +
+          velocityY * velocityY -
+          projectileSpeed * projectileSpeed
+
+    val b = -2.0 * (dx * velocityX + dy * velocityY)
+    val c = dx * dx + dy * dy
+
+    if (!a.isFinite() || !b.isFinite() || !c.isFinite()) {
+      return null
+    }
+
+    // Already at the target.
+    if (c <= 1e-12) {
+      return 0.0
+    }
+
+    // Handle the approximately linear case.
+    if (abs(a) < 1e-9) {
+      if (abs(b) < 1e-9) {
+        return null
+      }
+
+      val time = -c / b
+      return time.takeIf { it > 0.0 && it.isFinite() }
+    }
+
+    val discriminant = b * b - 4.0 * a * c
+
+    if (discriminant < 0.0 || !discriminant.isFinite()) {
+      return null
+    }
+
+    val sqrtDiscriminant = sqrt(discriminant)
+    val denominator = 2.0 * a
+
+    val time1 = (-b - sqrtDiscriminant) / denominator
+    val time2 = (-b + sqrtDiscriminant) / denominator
+
+    var bestTime = Double.POSITIVE_INFINITY
+
+    if (time1 > 0.0 && time1.isFinite()) {
+      bestTime = time1
+    }
+
+    if (time2 > 0.0 && time2.isFinite() && time2 < bestTime) {
+      bestTime = time2
+    }
+
+    return bestTime.takeIf { it.isFinite() }
+  }
 
   /**
    * Automatically aligns the turret and shooter with the selected HIVE.
@@ -417,17 +419,55 @@ class Shooter : Mechanism {
     val heading = currentPosition.heading()
     val offsetX = turretFBOffsetIn * cos(heading)
     val offsetY = turretFBOffsetIn * sin(heading)
+
     val dx = hivePosition.pose.x() - (currentPosition.x() + offsetX)
     val dy = hivePosition.pose.y() - (currentPosition.y() + offsetY)
+    var aimX = dx
+    var aimY = dy
+
+    // region Shoot on the Move
+    if (
+      shootOnMoveEnabled &&
+      projectileHorizontalSpeedInPerSec > 0.0 &&
+      projectileHorizontalSpeedInPerSec.isFinite() &&
+      ::velocitySupplier.isInitialized
+    ) {
+      val fieldVelocity = velocitySupplier()
+
+      // Velocity of the turret pivot, including velocity caused by
+      // rotation around the robot's center.
+      val turretVx = fieldVelocity.vx - fieldVelocity.omega * offsetY
+      val turretVy = fieldVelocity.vy + fieldVelocity.omega * offsetX
+
+      val flightTime = calculateInterceptTime(
+        dx = dx,
+        dy = dy,
+        velocityX = turretVx,
+        velocityY = turretVy,
+        projectileSpeed = projectileHorizontalSpeedInPerSec
+      )
+
+      // If no valid intercept exists, retain the direct aiming vector.
+      if (flightTime != null) {
+        val predictedAimX = dx - turretVx * flightTime
+        val predictedAimY = dy - turretVy * flightTime
+
+        if (predictedAimX.isFinite() && predictedAimY.isFinite()) {
+          aimX = predictedAimX
+          aimY = predictedAimY
+        }
+      }
+    }
+    // endregion
 
     if (turretAutoAlign) {
-      val relativeAngle = wrapRadians(heading - atan2(dy, dx) + hiveAlignmentTurretOffset.into(Radians))
+      val relativeAngle = wrapRadians(heading - atan2(aimY, aimX) + hiveAlignmentTurretOffset.into(Radians))
       val currentTurretRadians = totalTurretAngle.baseUnitMagnitude
       turretPIDOn = true
       targetTurretAngle = (currentTurretRadians + wrapRadians(relativeAngle - currentTurretRadians)).radians
     }
     if (shooterAutoAlign) {
-      val distanceForShot = hypot(dx, dy)
+      val distanceForShot = hypot(aimX, aimY)
       val shooterVelocity = (
           shooterVelocity1 * distanceForShot.pow(2) +
               shooterVelocity2 * distanceForShot +

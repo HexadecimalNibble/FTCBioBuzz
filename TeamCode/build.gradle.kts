@@ -12,6 +12,8 @@ apply(from = "../build.dependencies.gradle")
 android {
   namespace = "org.firstinspires.ftc.teamcode"
 
+  testOptions.unitTests.isReturnDefaultValues = true
+
   packaging {
     jniLibs {
       useLegacyPackaging = true
@@ -44,5 +46,24 @@ dependencies {
 
   // Kotlin reflection
   implementation(libs.kotlin.reflect)
+
+  testImplementation("junit:junit:4.13.2")
+  testImplementation("org.mockito:mockito-subclass:5.18.0")
 }
+
+tasks.withType<Test>().configureEach {
+  systemProperty("biobuzz.interactiveSim", providers.gradleProperty("interactiveSim").isPresent)
+  systemProperty("biobuzz.simAutoScope", providers.gradleProperty("simAutoScope").isPresent)
+  systemProperty("biobuzz.simMovingShot", providers.gradleProperty("simMovingShot").isPresent)
+  systemProperty("biobuzz.simBatteryVoltage", providers.gradleProperty("simBatteryVoltage").getOrElse("13.0"))
+  systemProperty("biobuzz.exportDriveTrace", providers.gradleProperty("exportSimDriveTrace").isPresent)
+  if (providers.gradleProperty("exportSimDriveTrace").isPresent) {
+    val traceDirectory = layout.buildDirectory.dir("sim-calibration")
+    systemProperty("biobuzz.driveTraceDirectory", traceDirectory.get().asFile.absolutePath)
+    outputs.dir(traceDirectory)
+  }
+  testLogging.showStandardStreams = providers.gradleProperty("interactiveSim").isPresent
+}
+
 apply(from = "pedro-native.gradle")
+apply(from = "driver-station.gradle")

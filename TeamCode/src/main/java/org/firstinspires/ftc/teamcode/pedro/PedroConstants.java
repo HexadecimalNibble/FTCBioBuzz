@@ -81,8 +81,11 @@ public class PedroConstants {
   }
 
   public static Follower create(HardwareMap h, boolean allowBlaze, ParkTiming timing, boolean fastTeleop) {
-    PedroNativeLibrary.setInstalledDirectory(h.appContext.getApplicationInfo().nativeLibraryDir);
-    PinpointLocalizer localizer = fastTeleop ? new FastPinpointLocalizer(h, localizerConfig)
+    boolean onRobotController = h.appContext != null;
+    if (onRobotController) {
+      PedroNativeLibrary.setInstalledDirectory(h.appContext.getApplicationInfo().nativeLibraryDir);
+    }
+    PinpointLocalizer localizer = fastTeleop && onRobotController ? new FastPinpointLocalizer(h, localizerConfig)
         : timing == null
         ? new PinpointLocalizer(h, localizerConfig)
         : new PinpointLocalizer(h, localizerConfig) {
@@ -96,7 +99,7 @@ public class PedroConstants {
               timing.pinpoint(System.nanoTime() - start);
             }
           };
-    Mecanum drive = allowBlaze && BuildConfig.PEDRO_BLAZE
+    Mecanum drive = allowBlaze && onRobotController && BuildConfig.PEDRO_BLAZE
         ? new BlazeMecanum(h, drivetrainConfig, timing)
         : timing == null ? new Mecanum(h, drivetrainConfig) : new TimedMecanum(h, drivetrainConfig, timing);
     return new Follower(localizer, drive, new Foresight(foresightConfig));

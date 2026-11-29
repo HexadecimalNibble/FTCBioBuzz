@@ -23,21 +23,24 @@ class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode
   private var useRustProjection = true
   val follower = PedroConstants.create(hardwareMap, true, parkTiming)
 
-  private var autoCommand: Command? = null
+  var autoCommand: Command? = null
+    private set
 
   init {
     // Set telemetry display format to HTML for cooler setup menu
     telemetry.setDisplayFormat(Telemetry.DisplayFormat.HTML)
     RobotData.allianceColor = null
     RobotData.auto = null
+    RobotData.pose = null
   }
 
   fun checkAndSetAllianceInfo() {
     // If options pressed at any time, reset alliance info
-    if (gamepad1.options) {
+    if (gamepad1.optionsWasPressed()) {
       RobotData.allianceColor = null
       RobotData.auto = null
       autoCommand = null
+      selectedAutoIndex = 0
     }
 
     // Set alliance color if not previously set
@@ -62,13 +65,14 @@ class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode
         prepareAuto()
       }
     }
+
     if (autoCommand != null) telemetry.addLine("<big><b>Ready to start</b></big>")
     telemetry.update()
   }
 
-  private fun prepareAuto(): Command? {
-    val alliance = RobotData.allianceColor ?: return null
-    val program = when (RobotData.auto ?: return null) {
+  private fun prepareAuto() {
+    val alliance = checkNotNull(RobotData.allianceColor)
+    val program = when (checkNotNull(RobotData.auto)) {
       RobotAuto.HiveUp -> HiveUpAuto(follower, alliance, robot, useRustProjection, parkTiming)
       RobotAuto.HiveDown -> HiveDownAuto(follower, alliance, robot)
     }
@@ -76,7 +80,7 @@ class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode
     robot.intake.retractFlowerIntake()
     robot.shooter.engageBlocker()
     robot.shooter.resetTurretAngle()
-    return program.createAuto().also { autoCommand = it }
+    autoCommand = program.createAuto()
   }
 
   override fun disabledPeriodic() {
@@ -84,26 +88,35 @@ class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode
   }
 
   override fun end() {
-    parkTiming.finish(follower.pose(), false)
     try {
-      robot.finishOpMode()
+      try {
+        follower.stop()
+        follower.drivetrain.stop()
+      } finally {
+        robot.finishOpMode()
+      }
     } finally {
       try {
-        PedroConstants.endBlaze(follower)
+        parkTiming.finish(follower.pose(), false)
       } finally {
-        parkTiming.report()
+        try {
+          PedroConstants.endBlaze(follower)
+        } finally {
+          parkTiming.report()
+        }
       }
     }
   }
 
   override fun start() {
     if (Thread.currentThread().isInterrupted) return
-    // Reset telemetry display format
-    telemetry.setDisplayFormat(Telemetry.DisplayFormat.CLASSIC)
-
-    val command = autoCommand ?: checkNotNull(prepareAuto()) {
-      "Autonomous was not initialized. Select an alliance and auto first."
+    val command = autoCommand
+    if (command == null) {
+      telemetry.addLine("No autonomous selected. Stop, INIT, and confirm a routine.")
+      telemetry.update()
+      return
     }
+    telemetry.setDisplayFormat(Telemetry.DisplayFormat.CLASSIC)
     PedroConstants.startBlaze(follower)
     Scheduler.schedule(command)
   }

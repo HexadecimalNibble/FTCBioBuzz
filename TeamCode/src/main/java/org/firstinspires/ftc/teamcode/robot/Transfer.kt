@@ -41,6 +41,7 @@ class Transfer : Mechanism {
 
   fun stopTransfer() {
     transferMotor.throttle = 0.0
+    transferMotor.update()
     transferMotorRunning = false
   }
 
@@ -59,5 +60,4 @@ class Transfer : Mechanism {
   }
 
   fun setTransferLEDColor(color: NextRGBIndicator.Color) = backLED.setColor(color)
-
 }

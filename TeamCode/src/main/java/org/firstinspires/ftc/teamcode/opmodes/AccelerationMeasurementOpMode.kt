@@ -32,8 +32,8 @@ import kotlin.math.abs
 class AccelerationMeasurementOpMode : LinearOpMode() {
 
     companion object {
-        private const val TEST_POWER = 1.0
-        private const val TEST_DURATION_SECONDS = 1.5
+        const val TEST_POWER = 1.0
+        const val TEST_DURATION_SECONDS = 1.5
 
         private const val MIN_SAMPLE_DT_SECONDS = 0.0001
         private const val MAX_SAMPLE_DT_SECONDS = 0.100

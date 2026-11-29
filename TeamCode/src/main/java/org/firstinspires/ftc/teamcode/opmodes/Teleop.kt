@@ -34,7 +34,7 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
   }
 
   private var profile = when {
-    !BuildConfig.PEDRO_BLAZE -> Profile.SDK
+    hardwareMap.appContext == null || !BuildConfig.PEDRO_BLAZE -> Profile.SDK
     !BuildConfig.PEDRO_FAST_TELEOP -> Profile.BLAZE_DRIVE
     BuildConfig.PEDRO_BULK_REFILL_ON_REPLY -> Profile.FAST_REPLY
     BuildConfig.PEDRO_BULK_DEPTH == 1 -> Profile.FAST_D1
@@ -44,7 +44,8 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
 
   lateinit var driverController: NewCommandGamepad
   lateinit var shooterController: NewCommandGamepad
-  val follower = PedroConstants.create(hardwareMap, true, null, BuildConfig.PEDRO_FAST_TELEOP)
+  private val useFastTeleop = BuildConfig.PEDRO_FAST_TELEOP && hardwareMap.appContext != null
+  val follower = PedroConstants.create(hardwareMap, true, null, useFastTeleop)
   private var fastTeleop: FastTeleop? = null
   private var started = false
   private var restoredPose = false
@@ -93,7 +94,7 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
 
   override fun disabledPeriodic() {
     checkAndSetAllianceColor()
-    if (BuildConfig.PEDRO_FAST_TELEOP) {
+    if (useFastTeleop) {
       val change = when {
         gamepad1.dpadLeftWasPressed() -> -1
         gamepad1.dpadRightWasPressed() -> 1
@@ -109,7 +110,14 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
       fastTeleop?.close()
     } finally {
       try {
-        if (started) robot.finishOpMode()
+        if (started) {
+          try {
+            follower.stop()
+            follower.drivetrain.stop()
+          } finally {
+            robot.finishOpMode()
+          }
+        }
       } finally {
         PedroConstants.endBlaze(follower)
       }
@@ -235,6 +243,7 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
 
     shooterController.circle.onTrue(instant {
       robot.shooter.autoAlign = false
+      Scheduler.cancel(shootCommand)
       robot.shooter.stopShooter()
     })
 
@@ -282,6 +291,7 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
       else -> {}
     }
     robot.shooter.poseSupplier = { follower.pose() }
+    robot.shooter.velocitySupplier = { follower.velocity() }
     timingRunId = System.nanoTime()
     RobotLog.ii("BioBuzzBlazeTiming", "event=start run=$timingRunId profile=${profile.name}")
 

@@ -18,7 +18,7 @@ rtk proxy adb install -r .\TeamCode\build\outputs\apk\debug\TeamCode-debug.apk
 
 | Profile | Gradle flags | Behavior |
 | --- | --- | --- |
-| SDK | No flags | SDK hardware I/O with Rust projection available for HiveUp. |
+| SDK | No flags | SDK hardware I/O with Rust projection by default for the HiveUp park curve. |
 | Blaze | `-PpedroBlaze=true` | Blaze drivetrain writes for Auto and Teleop, SDK localization and mechanisms. |
 | Fast Teleop | `-PpedroBlaze=true -PpedroFastTeleop=true` | Native Pinpoint and flywheel feedback in Biobuzz Teleop. `-PpedroBulkDepth=1` or `2` sets the flywheel read depth. The default is `2`. Use `-PpedroBulkRefill=reply` to benchmark rate-capped replenishment after matched replies. |
 
@@ -37,3 +37,59 @@ To run the desktop Pedro suite, use `rtk cargo test --manifest-path native/Cargo
 - [native/pedro-android](native/pedro-android) provides the Pedro JNI boundary.
 - [native/pedro-blaze](native/pedro-blaze) contains the Blaze Android bridge and native Teleop control.
 - [native/blaze-patches](native/blaze-patches) contains the pinned Blaze transport changes and their host fixtures.
+
+## Desktop robot simulator
+
+From the repository root, run the following with JDK 21 and the project’s
+Android SDK and Rust/NDK build setup. Close the Driver Station window to end
+the Gradle run.
+
+```bat
+.\gradlew.bat :TeamCode:testDebugUnitTest --tests "*Simulate.driverStation" -PinteractiveSim
+```
+
+FTCodeSim runs the competition `Auto` and `Teleop` classes with simulated
+mecanum drive, Pinpoint, intake, transfer, turret and flywheel. The desktop
+run uses SDK motor I/O and builds Rust projection through desktop JNI by
+default. Use `-PsimRustProjection=false` to build without desktop JNI. Hub
+diagnostics and Android Blaze I/O require robot hardware.
+
+- **Biobuzz Auto**. Click **INIT**, choose Blue with **Q** or Red with **E**,
+  select **HiveUp** or **HiveDown** with the arrow keys, and confirm with
+  **Semicolon** (Cross/A). Click **START** when ready. STOP and switch to Teleop to
+  continue from the saved pose.
+- **Biobuzz Teleop**. Select an alliance during INIT if you are starting
+  without an auto. Drive with **W/A/S/D** and turn with **U/O**. Press **R** to
+  enable auto-aim and spin up, then press **F** to shoot while driving. Press
+  **Semicolon** to run auto intake, **B** to present a test ball to the intake,
+  **T** to switch HIVE, **G** to disable auto-aim,
+  and **H** to stop the flywheel. With two controllers, gamepad 1 drives and
+  gamepad 2 uses Triangle/Y to aim and Cross/A to shoot.
+
+After stopping an auto, click **Open Last Auto** in the Driver Station to
+open the latest saved autonomous recording in AdvantageScope. With a standard
+Windows installation, the button opens the **Biobuzz Auto Replay** field view
+with the robot pose attached. Scrub past INIT, then press **Space** to play.
+If Windows cannot open the recording, **Show Log** finds it in File Explorer.
+
+For field visualization, connect AdvantageScope to the simulator’s RLOG
+server on `localhost:5800` after INIT. Use `-PsimAutoScope` to let FTCodeSim
+configure and open an installed AdvantageScope. RLOG recordings go to
+`TeamCode/sim-logs/`. Look under `Biobuzz` for turret angle, flywheel RPM,
+shot count, shots while moving, HIVE hits, and projectile poses. The desktop
+model estimates ball pickup and horizontal flight. A new Auto starts with
+three preloaded balls. The model preserves unspent balls across STOP and
+consumes only the test balls you present with **B**. The default launch keeps
+the deployed `Shooter` settings. Add `-PsimMovingShot` to try compensation
+with an estimated projectile speed, or `-PsimBatteryVoltage=12.3` to exercise
+a different supply voltage.
+
+Run the automated simulation checks without opening the Driver Station with
+
+```bat
+.\gradlew.bat :TeamCode:testDebugUnitTest
+```
+
+See [simulator fidelity and robot validation](doc/simulator-validation.md)
+for the checks covered by the desktop suite and how to compare a measured
+Control Hub acceleration run against the model.

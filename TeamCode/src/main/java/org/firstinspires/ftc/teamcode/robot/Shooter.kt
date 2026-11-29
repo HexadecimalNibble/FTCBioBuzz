@@ -40,6 +40,8 @@ enum class HivePosition(val pose: Pose) {
 class Shooter : Mechanism {
   companion object {
     const val FLYWHEEL_ENCODER_TICKS_PER_REV = 28.0
+    const val BLOCKER_ENGAGED_POSITION = 0.24
+    const val BLOCKER_RETRACTED_POSITION = 0.43
 
     @JvmField
     var shooterP = 0.005
@@ -162,8 +164,7 @@ class Shooter : Mechanism {
   var shooterPidUpdates = 0L
     private set
 
-  private var blockerEngagedPos = 0.24
-  private var blockerRetractedPos = 0.43
+  private var blockerEngagedPos = BLOCKER_ENGAGED_POSITION
   // endregion
 
   fun initSystem() {
@@ -331,7 +332,7 @@ class Shooter : Mechanism {
   }
 
   fun disengageBlocker() {
-    blockerServo.position = blockerRetractedPos
+    blockerServo.position = BLOCKER_RETRACTED_POSITION
   }
 
   fun toggleHivePosition() {

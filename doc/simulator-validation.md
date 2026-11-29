@@ -123,8 +123,24 @@ python tools\compare-drive-traces.py robot-flywheel.csv TeamCode\build\sim-calib
 ```
 
 The limits are illustrative RPM errors. The comparison reports spin-up and
-coast errors separately. This sweep measures unloaded motor response.
-Loaded flywheel recovery and projectile speed require measured shots.
+coast errors separately.
+
+For a loaded pairing, select **Loaded** with D-pad right during INIT. Aim
+the stationary robot into a catcher, stage one ball, and hold gamepad 1's
+right bumper from START through the end of the test. The same half-power
+spin-up is followed by one second of feed and one second of powered
+recovery before coast. Releasing the bumper or a transfer jam ends the
+test. Verify that one ball actually exits and use the resulting
+`FlywheelLoaded_*.csv`. The export above also produces `flywheel-loaded.csv`.
+
+```powershell
+python tools\compare-drive-traces.py robot-flywheel-loaded.csv TeamCode\build\sim-calibration\flywheel-loaded.csv --max-rmse 150 --max-error 300
+```
+
+The loaded comparison reports feed, recovery and peak RPM drop from the
+start of feed. The desktop model still omits the torque the ball takes from
+the flywheel. Use a real loaded trace to measure that RPM drop before
+calibrating the simulation.
 
 For moving-shot tuning, enter the measured horizontal projectile speed
 and the RPM of that same shot in `projectileHorizontalSpeedInPerSec` and

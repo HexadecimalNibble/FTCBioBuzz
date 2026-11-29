@@ -11,7 +11,7 @@ import dev.nextftc.robot.coroutine.command
 import dev.nextftc.units.milliseconds
 import org.firstinspires.ftc.teamcode.StopActions
 
-private const val TRANSPORT_STARTUP_GRACE_NS = 250_000_000L
+internal const val TRANSPORT_STARTUP_GRACE_NS = 250_000_000L
 
 class BiobuzzRobot : NextRobot {
   val intake: Intake = Intake()

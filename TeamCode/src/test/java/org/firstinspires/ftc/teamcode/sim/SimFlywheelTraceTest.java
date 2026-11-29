@@ -1,7 +1,9 @@
 package org.firstinspires.ftc.teamcode.sim;
 
 import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.Servo;
 import org.firstinspires.ftc.teamcode.robot.FlywheelCharacterization;
+import org.firstinspires.ftc.teamcode.robot.Shooter;
 import org.junit.Test;
 
 import java.io.IOException;
@@ -37,11 +39,58 @@ public final class SimFlywheelTraceTest {
         assertEquals(hardware.flywheel.getRPM(), coastRpm, 0.001);
         assertEquals(0.0, hardware.flywheel.getPower(), 0.0);
 
-        if (Boolean.getBoolean("biobuzz.exportFlywheelTrace")) {
-            Path output = Paths.get(System.getProperty("biobuzz.driveTraceDirectory"));
-            Files.createDirectories(output);
-            Files.write(output.resolve("flywheel.csv"), csv.toString().getBytes(StandardCharsets.UTF_8));
+        export("flywheel.csv", csv);
+    }
+
+    @Test public void recordsSingleBallFeedAndPoweredRecovery() throws IOException {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        hardware.intake.setPower(-1);
+        hardware.transfer.setPower(-1);
+        for (int i = 0; i < 300 && hardware.ballsLoaded() > 1; i++) {
+            hardware.advancePhysics(0.01);
         }
+        hardware.reset();
+        assertEquals("Stage one ball for the paired Control Hub procedure", 1, hardware.ballsLoaded());
+        AtomicLong time = new AtomicLong();
+        StringWriter csv = new StringWriter();
+        FlywheelCharacterization.LoadedFeed feed = loadedFeed(hardware, time);
+        assertTrue(FlywheelCharacterization.record(hardware.flywheel, hardware::getVoltage, time::get,
+                () -> true, () -> advance(hardware, time), csv, feed));
+
+        assertEquals(1, hardware.shots);
+        assertEquals(0, hardware.ballsLoaded());
+        assertTrue(csv.toString().contains(",Flywheel,feeding,1.000000000,0.500,1.000,"));
+        assertTrue(csv.toString().contains(",Flywheel,recovery,1.000000000,0.500,1.000,"));
+        assertFeedStopped(hardware);
+        export("flywheel-loaded.csv", csv);
+    }
+
+    @Test public void jamDuringLoadedCaptureStopsFeedAndFlywheel() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        hardware.transfer.setLoad(30);
+        AtomicLong time = new AtomicLong();
+        StringWriter csv = new StringWriter();
+        FlywheelCharacterization.LoadedFeed feed = loadedFeed(hardware, time);
+        assertFalse(FlywheelCharacterization.record(hardware.flywheel, hardware::getVoltage, time::get,
+                () -> true, () -> advance(hardware, time), csv, feed));
+        assertEquals(1_750_000_000L, time.get());
+        assertFalse(csv.toString().contains(",recovery,"));
+        assertFeedStopped(hardware);
+    }
+
+    @Test public void stopDuringLoadedFeedClosesTheBlockerAndStopsAllMotors() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        AtomicLong time = new AtomicLong();
+        FlywheelCharacterization.LoadedFeed feed = loadedFeed(hardware, time);
+        assertFalse(FlywheelCharacterization.record(hardware.flywheel, hardware::getVoltage, time::get,
+                () -> time.get() < 1_600_000_000L, () -> {
+                    if (time.get() >= 1_500_000_000L) {
+                        assertEquals(Shooter.BLOCKER_RETRACTED_POSITION, hardware.blocker, 0.0);
+                        assertEquals(1.0, hardware.transfer.getPower(), 0.0);
+                    }
+                    advance(hardware, time);
+                }, new StringWriter(), feed));
+        assertFeedStopped(hardware);
     }
 
     @Test public void stopDuringSpinUpClearsFlywheelPower() {
@@ -63,5 +112,24 @@ public final class SimFlywheelTraceTest {
         long step = FlywheelCharacterization.SAMPLE_INTERVAL_MS;
         hardware.advancePhysics(step * 0.001);
         time.addAndGet(step * 1_000_000);
+    }
+
+    private static FlywheelCharacterization.LoadedFeed loadedFeed(SimBiobuzzHardware hardware, AtomicLong time) {
+        return new FlywheelCharacterization.LoadedFeed(hardware.intake, hardware.transfer,
+                hardware.get(Servo.class, "BlockerServo"), time::get);
+    }
+
+    private static void assertFeedStopped(SimBiobuzzHardware hardware) {
+        assertEquals(0.0, hardware.flywheel.getPower(), 0.0);
+        assertEquals(0.0, hardware.intake.getPower(), 0.0);
+        assertEquals(0.0, hardware.transfer.getPower(), 0.0);
+        assertEquals(Shooter.BLOCKER_ENGAGED_POSITION, hardware.blocker, 0.0);
+    }
+
+    private static void export(String filename, StringWriter csv) throws IOException {
+        if (!Boolean.getBoolean("biobuzz.exportFlywheelTrace")) return;
+        Path output = Paths.get(System.getProperty("biobuzz.driveTraceDirectory"));
+        Files.createDirectories(output);
+        Files.write(output.resolve(filename), csv.toString().getBytes(StandardCharsets.UTF_8));
     }
 }

@@ -9,6 +9,8 @@ import dev.nextftc.units.amperes
 import kotlin.math.abs
 import kotlin.math.floor
 
+internal const val TRANSFER_CURRENT_LIMIT_AMPS = 6.0
+
 class Transfer : Mechanism {
   private val transferMotor = NextMotor("TransferMotor")
 
@@ -25,7 +27,7 @@ class Transfer : Mechanism {
     private set
 
   init {
-    transferMotor.currentAlert = 6.0.amperes
+    transferMotor.currentAlert = TRANSFER_CURRENT_LIMIT_AMPS.amperes
   }
 
   // TODO: Prob can consolidate startTransfer() and reverseTransfer()

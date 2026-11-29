@@ -67,17 +67,23 @@ def read_trace(path, fallback_voltage=None):
     if not motion[0] or motion[1] not in {"in/s", "rad/s", "rpm"}:
         raise ValueError(f"{path}: invalid motion axis or velocity unit")
     zero_power_phase = "coasting" if motion[1] == "rpm" else "braking"
-    required_phases = {"powered", zero_power_phase} if has_phases else {"powered"}
-    if set(phase_samples) != required_phases:
-        raise ValueError(f"{path}: expected complete {' and '.join(sorted(required_phases))} phases")
+    required_phases = ["powered"]
     if has_phases:
-        transition = phase_starts[zero_power_phase] - phase_starts["powered"]
-        powered_duration = phase_settings["powered"][0]
-        if transition < powered_duration - 2e-9 or transition > powered_duration + MAX_SAMPLE_GAP:
-            raise ValueError(f"{path}: {zero_power_phase} did not start on time")
+        if motion[1] == "rpm" and {"feeding", "recovery"} & phase_samples.keys():
+            required_phases.extend(("feeding", "recovery"))
+        required_phases.append(zero_power_phase)
+    if phase_samples.keys() != set(required_phases):
+        raise ValueError(f"{path}: expected complete {' and '.join(required_phases)} phases")
+    if has_phases:
+        for previous, current in zip(required_phases, required_phases[1:]):
+            transition = phase_starts[current] - phase_starts[previous]
+            duration = phase_settings[previous][0]
+            if transition < duration - 2e-9 or transition > duration + MAX_SAMPLE_GAP:
+                raise ValueError(f"{path}: {current} did not start on time")
 
     phases = {}
-    for name, samples in phase_samples.items():
+    for name in required_phases:
+        samples = phase_samples[name]
         duration, power = phase_settings[name]
         timestamps = sorted(samples)
         if len(timestamps) < 2 or timestamps[0] > 0.05 or timestamps[-1] < duration:
@@ -87,7 +93,9 @@ def read_trace(path, fallback_voltage=None):
         velocities, voltages = zip(*(samples[time] for time in timestamps))
         if name == "powered" and (power == 0 or not any(velocities)):
             raise ValueError(f"{path}: no powered motion recorded")
-        if name != "powered" and power != 0:
+        if name in {"feeding", "recovery"} and power != phase_settings["powered"][1]:
+            raise ValueError(f"{path}: {name} must hold the spin-up command power")
+        if name == zero_power_phase and power != 0:
             raise ValueError(f"{path}: {name} phase has nonzero command power")
         phases[name] = Phase(duration, power, timestamps, velocities,
                              None if any(voltage is None for voltage in voltages) else voltages)
@@ -127,6 +135,12 @@ def compare(name, real, sim, args):
     return len(times), supply, rmse, peak
 
 
+def flywheel_drop(phases):
+    feeding = phases["feeding"]
+    recovery = phases["recovery"]
+    return feeding.velocities[0] - min(min(feeding.velocities), min(recovery.velocities))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("robot_csv", help="Control Hub Acceleration or Flywheel Measurement CSV")
@@ -148,8 +162,11 @@ def main():
         sim_motion, sim = read_trace(args.sim_csv)
         if robot_motion != sim_motion:
             raise ValueError("Robot and simulator must use the same motion and velocity unit.")
+        loaded_phases = {"feeding", "recovery"}
+        if bool(loaded_phases & real.keys()) != bool(loaded_phases & sim.keys()):
+            raise ValueError("Loaded flywheel traces must be paired with another loaded trace.")
         metrics = {name: compare(name, real[name], sim[name], args)
-                   for name in ("powered", "braking", "coasting") if name in real and name in sim}
+                   for name in real if name in sim}
     except (OSError, KeyError, TypeError, ValueError, OverflowError) as error:
         parser.error(str(error))
 
@@ -160,6 +177,8 @@ def main():
     for name, (count, supply, rmse, peak) in metrics.items():
         print(f"{axis} | {name} | {count} comparisons | {supply} | velocity RMSE {rmse:.3f} {unit} | peak {peak:.3f} {unit}")
         passed &= rmse <= args.max_rmse and peak <= args.max_error
+    if "feeding" in metrics:
+        print(f"{axis} | drop from feed start | robot {flywheel_drop(real):.3f} rpm / sim {flywheel_drop(sim):.3f} rpm")
     return 0 if passed else 1
 
 

@@ -21,16 +21,25 @@ class CompareDriveTracesTest(unittest.TestCase):
         self.sim = Path(folder.name) / "sim.csv"
 
     def write_trace(self, path, *, motion="Turn (+yaw)", unit="rad/s", volts=12.3,
-                    brake_error=0, complete=True, brake_delay=0, zero_power_phase="braking"):
+                    brake_error=0, complete=True, brake_delay=0, zero_power_phase="braking",
+                    loaded=False, feed_error=0):
         with path.open("w", newline="", encoding="utf-8") as output:
             writer = csv.writer(output)
             writer.writerow(SAMPLE_COLUMNS)
             for index in range(151):
                 t = index / 100
                 writer.writerow(["sample", t, motion, "powered", t, 1.5, 1, t, unit, volts])
+            phase_start = 1.5
+            if loaded:
+                for phase, error in (("feeding", feed_error), ("recovery", 0)):
+                    for index in range(101):
+                        t = index / 100
+                        writer.writerow(["sample", phase_start + t, motion, phase, t,
+                                         1, 1, 1.5 + error, unit, volts])
+                    phase_start += 1
             for index in range(76 if complete else 35):
                 t = index / 100
-                writer.writerow(["sample", 1.5 + brake_delay + t, motion, zero_power_phase, t,
+                writer.writerow(["sample", phase_start + brake_delay + t, motion, zero_power_phase, t,
                                  0.75, 0, 1.5 - t + brake_error, unit, volts])
 
     def compare(self, *options):
@@ -60,11 +69,29 @@ class CompareDriveTracesTest(unittest.TestCase):
     def test_flywheel_comparison_requires_coast_and_reports_rpm(self):
         self.write_trace(self.robot, motion="Flywheel", unit="rpm", zero_power_phase="coasting")
         self.write_trace(self.sim, motion="Flywheel", unit="rpm")
-        self.assertIn("expected complete coasting and powered phases", self.compare().stderr)
+        self.assertIn("expected complete powered and coasting phases", self.compare().stderr)
         self.write_trace(self.sim, motion="Flywheel", unit="rpm", zero_power_phase="coasting")
         result = self.compare()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stdout, r"coasting.*RMSE 0\.000 rpm")
+
+    def test_loaded_flywheel_checks_for_feed_error_and_recovery(self):
+        options = {"motion": "Flywheel", "unit": "rpm", "zero_power_phase": "coasting", "loaded": True}
+        self.write_trace(self.robot, **options)
+        self.write_trace(self.sim, feed_error=0.15, **options)
+        result = self.compare()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertRegex(result.stdout, r"feeding.*RMSE 0\.150 rpm")
+        self.assertRegex(result.stdout, r"recovery.*RMSE 0\.000 rpm")
+        self.assertIn("drop from feed start | robot 0.000 rpm / sim 0.150 rpm", result.stdout)
+
+    def test_loaded_flywheel_must_be_compared_against_a_loaded_trace(self):
+        options = {"motion": "Flywheel", "unit": "rpm", "zero_power_phase": "coasting"}
+        self.write_trace(self.robot, loaded=True, **options)
+        self.write_trace(self.sim, **options)
+        result = self.compare()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("paired with another loaded trace", result.stderr)
 
     def test_requires_matched_supply_even_with_identical_motion(self):
         self.write_trace(self.robot, volts=12.0)

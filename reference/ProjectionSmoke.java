@@ -34,6 +34,16 @@ public final class ProjectionSmoke {
                 || counts[0] != 1 || counts[1] != 1) {
             throw new AssertionError("Expected one timing sample from each projection backend");
         }
+        for (Curve curve : new Curve[]{javaCurve, rustCurve}) {
+            for (double invalid : new double[]{-0.1, 1.1}) {
+                try {
+                    curve.closestParameter(testPoint, invalid);
+                    throw new AssertionError("Expected out-of-range guess to be rejected: " + invalid);
+                } catch (IllegalArgumentException expected) {
+                    // The two implementations share Pedro's public parameter validation.
+                }
+            }
+        }
         int checked = 0;
         for (double x = 0; x <= 50; x += 2.5) {
             for (double y = 0; y <= 110; y += 2.5) {

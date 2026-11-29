@@ -23,9 +23,7 @@ class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode
   private var useRustProjection = true
   val follower = PedroConstants.create(hardwareMap, true, parkTiming)
 
-  lateinit var auto: AutoProgram
-  var autoCreated: Boolean = false
-  lateinit var autoCommand: Command
+  private var autoCommand: Command? = null
 
   init {
     // Set telemetry display format to HTML for cooler setup menu
@@ -39,6 +37,7 @@ class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode
     if (gamepad1.options) {
       RobotData.allianceColor = null
       RobotData.auto = null
+      autoCommand = null
     }
 
     // Set alliance color if not previously set
@@ -60,33 +59,24 @@ class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode
         selectedAutoIndex = if (selectedAutoIndex < RobotAuto.entries.size - 1) selectedAutoIndex + 1 else RobotAuto.entries.size - 1
       } else if (gamepad1.crossWasPressed()) {
         RobotData.auto = RobotAuto.entries[selectedAutoIndex]
+        prepareAuto()
       }
-    } else if (!autoCreated) {
-      auto = when (RobotData.auto) {
-        RobotAuto.HiveUp -> {
-          HiveUpAuto(follower, RobotData.allianceColor!!, robot, useRustProjection, parkTiming)
-        }
-
-        else -> {
-          HiveDownAuto(follower, RobotData.allianceColor!!, robot)
-        }
-      }
-
-      // Create selected auto
-      autoCommand = auto.createAuto()
-
-      // Move initial mechanisms and reset stuff
-      robot.shooter.initSystem()
-
-      robot.intake.retractFlowerIntake()
-      robot.shooter.engageBlocker()
-      robot.shooter.resetTurretAngle()
-
-      telemetry.addLine("<big><b>Ready to start</b></big>")
-      autoCreated = true
     }
-
+    if (autoCommand != null) telemetry.addLine("<big><b>Ready to start</b></big>")
     telemetry.update()
+  }
+
+  private fun prepareAuto(): Command? {
+    val alliance = RobotData.allianceColor ?: return null
+    val program = when (RobotData.auto ?: return null) {
+      RobotAuto.HiveUp -> HiveUpAuto(follower, alliance, robot, useRustProjection, parkTiming)
+      RobotAuto.HiveDown -> HiveDownAuto(follower, alliance, robot)
+    }
+    robot.shooter.initSystem()
+    robot.intake.retractFlowerIntake()
+    robot.shooter.engageBlocker()
+    robot.shooter.resetTurretAngle()
+    return program.createAuto().also { autoCommand = it }
   }
 
   override fun disabledPeriodic() {
@@ -96,23 +86,25 @@ class Auto(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMode
   override fun end() {
     parkTiming.finish(follower.pose(), false)
     try {
-      PedroConstants.endBlaze(follower)
+      robot.finishOpMode()
     } finally {
-      parkTiming.report()
+      try {
+        PedroConstants.endBlaze(follower)
+      } finally {
+        parkTiming.report()
+      }
     }
   }
 
   override fun start() {
+    if (Thread.currentThread().isInterrupted) return
     // Reset telemetry display format
     telemetry.setDisplayFormat(Telemetry.DisplayFormat.CLASSIC)
 
-    check(autoCreated && ::autoCommand.isInitialized) {
+    val command = autoCommand ?: checkNotNull(prepareAuto()) {
       "Autonomous was not initialized. Select an alliance and auto first."
     }
-
     PedroConstants.startBlaze(follower)
-    Scheduler.schedule(autoCommand)
-
-    println("Command scheduled: ${Scheduler.isScheduled(autoCommand)}")
+    Scheduler.schedule(command)
   }
 }

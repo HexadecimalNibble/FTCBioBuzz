@@ -237,12 +237,7 @@ pub extern "system" fn Java_org_ftcbiobuzz_pedro_PedroNativeLibrary_prepareProje
             .iter()
             .map(|&[x, y]| Vec2::new(x, y))
             .collect();
-        let pedro_core::geometry::Curve::Bezier(curve) =
-            pedro_core::geometry::Curve::bezier(&vertices).ok()?
-        else {
-            return None;
-        };
-        let (coefficients, seeds) = curve.projection_data();
+        let (coefficients, seeds) = pedro_core::geometry::prepare_bezier_projection(&vertices).ok()?;
         let size = (coefficients.len() + seeds.len()) * std::mem::size_of::<Vec2>();
         if env.get_direct_buffer_capacity(&projection).ok()? != size {
             return None;
@@ -254,8 +249,8 @@ pub extern "system" fn Java_org_ftcbiobuzz_pedro_PedroNativeLibrary_prepareProje
         // Java owns the direct buffer and initializes it before publishing the curve.
         let destination =
             unsafe { std::slice::from_raw_parts_mut(address, coefficients.len() + seeds.len()) };
-        destination[..coefficients.len()].copy_from_slice(coefficients);
-        destination[coefficients.len()..].copy_from_slice(seeds);
+        destination[..coefficients.len()].copy_from_slice(&coefficients);
+        destination[coefficients.len()..].copy_from_slice(&seeds);
         Some(1)
     })
     .ok()

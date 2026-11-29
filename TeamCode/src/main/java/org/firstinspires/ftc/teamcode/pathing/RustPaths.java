@@ -4,6 +4,7 @@ import com.pedropathing.api.Paths;
 import com.pedropathing.math.Pose;
 import com.pedropathing.math.Vector2D;
 import com.pedropathing.paths.Path;
+import com.pedropathing.paths.TValue;
 import com.pedropathing.paths.curves.bezier.BezierCurve;
 
 import java.nio.ByteBuffer;
@@ -98,6 +99,7 @@ public final class RustPaths {
 
         @Override
         double projectPoint(Vector2D position, double guess) {
+            TValue.check(guess);
             return PedroNativeLibrary.project(projection, position.x(), position.y(), guess);
         }
     }

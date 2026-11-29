@@ -10,7 +10,6 @@ import com.pedropathing.ivy.commands.Commands.waitMs
 import com.pedropathing.ivy.groups.Groups.parallel
 import com.pedropathing.ivy.groups.Groups.race
 import com.pedropathing.ivy.groups.Groups.sequential
-import com.pedropathing.ivy.pedro.PedroCommands.follow
 import com.pedropathing.paths.Path
 import com.pedropathing.paths.interpolator.Interpolator
 import dev.nextftc.units.degrees
@@ -20,7 +19,7 @@ import org.firstinspires.ftc.teamcode.AllianceColor
 import org.firstinspires.ftc.teamcode.BioBuzzConstants
 import org.firstinspires.ftc.teamcode.RobotData
 import org.firstinspires.ftc.teamcode.robot.BiobuzzRobot
-import org.firstinspires.ftc.teamcode.withTimeout
+import org.firstinspires.ftc.teamcode.followWithTimeout
 
 class HiveDownAuto(
   val follower: Follower,
@@ -60,8 +59,7 @@ class HiveDownAuto(
         },
         waitMs(7000.0),
         robot.autoShoot(),
-        instant { robot.stopAutoShoot() },
-        follow(follower, park()).withTimeout(5000.0.milliseconds),
+        follower.followWithTimeout(park(), 5000.0.milliseconds),
 
         instant {
           stopFollower()

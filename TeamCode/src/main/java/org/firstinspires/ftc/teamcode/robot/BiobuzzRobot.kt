@@ -1,11 +1,8 @@
 package org.firstinspires.ftc.teamcode.robot
 
 import com.pedropathing.ivy.Command
-import com.pedropathing.ivy.Scheduler
-import com.pedropathing.ivy.commands.Commands.infinite
 import com.pedropathing.ivy.commands.Commands.instant
-import com.pedropathing.ivy.commands.Commands.waitMs
-import com.pedropathing.ivy.commands.Commands.waitUntil
+import com.pedropathing.ivy.commands.Commands.waitUntil as waitForIvyCondition
 import com.pedropathing.ivy.groups.Groups.race
 import com.pedropathing.ivy.groups.Groups.sequential
 import dev.nextftc.hardware.actuators.NextRGBIndicator
@@ -20,84 +17,53 @@ class BiobuzzRobot : NextRobot {
 
   override val mechanisms = setOf(intake, transfer, shooter)
 
-  // region Intake & Transfer
-  fun autoIntake(): Command = sequential(
-    instant {
+  fun autoIntake(): Command = command {
+    try {
       shooter.engageBlocker()
-      transfer.startTransfer(1.0)
-      intake.startIntake(1.0)
-
+      transfer.startTransfer()
+      intake.startIntake()
       transfer.resetCounter()
       transfer.setTransferLEDColor(NextRGBIndicator.Color.RED)
-    },
-    waitMs(250.0),
-    // command end stuff
-    race(
-      // Finishes when 4 balls detected
-      waitUntil { transfer.getNumBallsCounted() > 3 },
-      // Also finishes when 3 balls and distance sensor detects for a decent amount of time
-      sequential(
-        waitUntil { transfer.getNumBallsCounted() == 3 },
-        instant { transfer.stopTransfer() }, // stop transfer to prevent stalling
-        intake.waitForContinuousDistanceSensorDetection(250.0.milliseconds)
-      ),
-      // Also finishes if distance sensor detects for a long time
-      intake.waitForContinuousDistanceSensorDetection(750.0.milliseconds),
-
-      // Continuously monitor transfer motor current to stop it if it spikes
-//      infinite {
-//        sequential(
-//          waitUntil { transfer.transferMotorRunning && transfer.transferMotorOverCurrent() },
-//          instant { transfer.stopTransfer() }
-//        )
-//      }
-//      // Continuously monitor transfer motor current.
-//      infinite {
-//        if (transfer.transferMotorRunning && transfer.transferMotorOverCurrent()) {
-//          println("TRANSFER OVERCURRENT DETECTED! STOPPING TRANSFER")
-//
-//          transfer.stopTransfer()
-//        }
-//      },
-
-      // End entire command if intake is overcurrent
-      waitUntil {
-        if (intake.intakeMotorOverCurrent()) {
-          println("INTAKE OVERCURRENT DETECTED! STOPPING AUTO INTAKE")
-          true
-        } else {
-          false
-        }
-      }
-    ),
-    // Cleanup
-    instant {
-      intake.stopIntake()
-      transfer.stopTransfer()
+      wait(0.25)
+      await(race(
+        waitForIvyCondition { transfer.getNumBallsCounted() > 3 },
+        sequential(
+          waitForIvyCondition { transfer.getNumBallsCounted() == 3 },
+          instant { transfer.stopTransfer() },
+          intake.waitForContinuousDistanceSensorDetection(250.0.milliseconds)
+        ),
+        intake.waitForContinuousDistanceSensorDetection(750.0.milliseconds),
+        waitForIvyCondition { intake.intakeMotorOverCurrent() }
+      ))
+    } finally {
+      stopFeeding()
       transfer.setTransferLEDColor(NextRGBIndicator.Color.GREEN)
     }
-  ).requiring(intake, transfer)
-  // endregion
-  // region Shooter
-  fun autoShoot() = command {
-    shooter.disengageBlocker()
-    intake.startIntake()
-    transfer.startTransfer()
-    wait(1.0)
-//    transfer.reverseTransfer()
-//    wait(0.2)
-//    transfer.startTransfer()
-//    wait(1.0)
-    transfer.setTransferLEDColor(NextRGBIndicator.Color.RED)
-    stopAutoShoot()
+  }.requiring(intake, transfer)
+
+  fun autoShoot(): Command = command {
+    try {
+      shooter.disengageBlocker()
+      intake.startIntake()
+      transfer.startTransfer()
+      wait(1.0)
+      transfer.setTransferLEDColor(NextRGBIndicator.Color.RED)
+    } finally {
+      stopFeeding()
+    }
   }.requiring(shooter, intake, transfer)
 
-  fun stopAutoShoot() {
-    // Just cancel the command instead of having to make another command with requirements and stuff
-    Scheduler.cancel(autoShoot())
-    shooter.engageBlocker()
+  fun stopFeeding() {
     intake.stopIntake()
     transfer.stopTransfer()
+    shooter.engageBlocker()
   }
-  // endregion
+
+  fun finishOpMode() {
+    try {
+      shooter.stopControl()
+    } finally {
+      stopFeeding()
+    }
+  }
 }

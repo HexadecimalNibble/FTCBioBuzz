@@ -113,11 +113,12 @@ final class BlazeMecanum extends TimedMecanum {
             zeroBlaze();
             return;
         }
+        double threshold = config.powerThreshold.get();
         for (DriveBatch batch : batches) batch.reset();
         for (int i = 0; i < wheels.length; i++) {
             double desired = wheels[i] / divisor;
             wheelPowers[i] = desired;
-            if (Math.abs(sent[i] - desired) >= config.powerThreshold.get()
+            if (Math.abs(sent[i] - desired) >= threshold
                     || Math.signum(sent[i]) != Math.signum(desired)) {
                 AcceleratedMotor motor = motors[i];
                 batchByWheel[i].set(motor.getPortNumber(), physicalPower(motor, desired));

@@ -19,6 +19,7 @@ import org.firstinspires.ftc.teamcode.AllianceColor
 import org.firstinspires.ftc.teamcode.BioBuzzConstants
 import org.firstinspires.ftc.teamcode.RobotData
 import org.firstinspires.ftc.teamcode.robot.BiobuzzRobot
+import org.firstinspires.ftc.teamcode.followWithTimeout
 import org.firstinspires.ftc.teamcode.withTimeout
 
 class HiveUpAuto(
@@ -60,7 +61,7 @@ class HiveUpAuto(
           robot.shooter.setShooterVelocity(2500.0.rpm)
         },
         sequential(
-          follow(follower, driveToGarden()).withTimeout(2000.0.milliseconds),
+          follower.followWithTimeout(driveToGarden(), 2000.0.milliseconds),
           waitMs(500.0),
         ),
         robot.autoIntake().withTimeout(2000.0.milliseconds),

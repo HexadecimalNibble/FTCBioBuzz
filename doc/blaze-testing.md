@@ -50,6 +50,16 @@ The fixed scheduler offers a bulk read about every 1 ms when a slot is free. The
 7. Without rebooting, **INIT** and **START** again. Confirm the new session gets fresh Pinpoint samples and the flywheel can reach its target. Confirm neutral starts with zero drive and that there is no saved flywheel target. Repeat STOP and restart at least three times. If a log shows a JNI load/link failure, OpMode exception, repeated transport timeout, or motion continuing after STOP, stop qualification there and keep the log.
 8. Repeat the functional check on any APK and hub topology you intend to time. A hardware configuration change requires rerunning this check before comparing results.
 
+### Control regressions from the code audit
+
+Run these checks on the regenerated APKs. Start on blocks with an unloaded intake and flywheel, except for the clear-field autonomous check.
+
+- In Teleop INIT, verify the saved Auto pose is restored. Leave the robot still during INIT, then START and confirm the initial field heading is correct. Move or turn the robot slightly after START and verify the displayed pose tracks it.
+- Briefly drive forward, strafe, and turn after START and after an immediate restart. Verify all four wheels respond, including the front-left wheel. Auto intake counting still uses that encoder and no longer registers another motor controller for it.
+- In Teleop, on the shooter controller tap **Cross** to start the feed cycle and **Square** before its one-second wait ends. Verify intake and transfer power stop, the blocker engages, and the canceled cycle does not resume. Repeat once and allow it to complete normally.
+- Enable auto-align with the shooter controller's **Triangle**. With the turret area clear, press **Circle** and verify the flywheel remains off on subsequent cycles. STOP with turret auto-align and the flywheel active, then immediately start Teleop again with neutral inputs. Confirm neither mechanism resumes without a new command.
+- In Auto INIT, choose an alliance and prepare **HiveUp**. Press and release **Options**, select the other alliance and **HiveDown**, then verify the prepared starting pose corresponds to the second selection. For a clear-field run of HiveUp, leave the intake unloaded and observe intake and transfer at the intake timeout as the routine moves into park. Both must stop whether the command finishes by detection or timeout. If the garden drive times out, verify the old path stops driving during the wait before park begins.
+
 ## 4. Capture and interpret the counters
 
 Start a separate log per trial or group. Leave the terminal open and press Ctrl+C to end capture. Replace the file name with the build, workload, and run number. `BioBuzzBlazeTiming` provides a host summary about once per second in Fast Teleop. Missing summary lines on the SDK and drive-only profiles are expected. Record their Driver Station rates separately.
@@ -128,8 +138,9 @@ Use 5 seconds to settle after changing workload. Then sample 30 seconds and repe
 ```powershell
 rtk cargo test --manifest-path native/Cargo.toml --locked
 rtk cargo clippy --manifest-path native/Cargo.toml --all-targets --locked -- -D warnings
+rtk proxy powershell -NoProfile -ExecutionPolicy Bypass -File .\reference\jni-smoke.ps1
 rtk proxy .\gradlew.bat :TeamCode:preparePedroBlazeSource -PpedroBlaze=true
 rtk proxy powershell -NoProfile -ExecutionPolicy Bypass -File .\native\blaze-patches\test-transport.ps1
 ```
 
-The transport fixtures exercise timing and reference matching without an Android device. The Android build cross-compiles and links both ARM libraries. On-robot execution, measured throughput, and physical STOP remain the qualification steps in this guide.
+The transport fixtures exercise timing, reference matching, and the exact bytes and checksums of back-to-back Lynx frames without an Android device. With a checkout of the pinned Pedro upstream, run `rtk proxy powershell -NoProfile -ExecutionPolicy Bypass -File .\reference\regenerate.ps1 -PedroRepository C:\path\to\PedroPathing -ProjectionSmoke`. The projection smoke test compares Rust with Pedro 3.0.2, including invalid parameter guesses, Java fallback, and OpMode class-loader reloads. The Android build cross-compiles and links both ARM libraries. On-robot execution, measured throughput, and physical STOP remain the qualification steps in this guide.

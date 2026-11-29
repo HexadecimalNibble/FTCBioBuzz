@@ -1,4 +1,7 @@
 package org.firstinspires.ftc.teamcode.robot
+import com.qualcomm.robotcore.hardware.DcMotorEx
+import dev.nextftc.hardware.RobotController
+import dev.nextftc.hardware.util.LazyHardware
 import dev.nextftc.hardware.actuators.NextMotor
 import dev.nextftc.hardware.actuators.NextRGBIndicator
 import dev.nextftc.robot.Mechanism
@@ -13,7 +16,8 @@ class Transfer : Mechanism {
   private val degPerTick = 360.0 / 8192
   private val counterDegThreshold = 80
 
-  private val counter = NextMotor("LFMotor")
+  // Read the encoder without registering a second controller for the drive motor.
+  private val counter by LazyHardware { RobotController.hardwareMap.get(DcMotorEx::class.java, "LFMotor") }
 
   private val backLED = NextRGBIndicator("BackLED")
 
@@ -40,42 +44,20 @@ class Transfer : Mechanism {
     transferMotorRunning = false
   }
 
-  fun transferMotorOverCurrent(): Boolean {
-    println("Checking transfer motor over current. Is: ${transferMotor.isOverCurrent}")
-    return transferMotor.isOverCurrent
-  }
+  fun transferMotorOverCurrent() = transferMotor.isOverCurrent
 
-  // region counter
-  // For some reason counter ticks are reversed
-  fun getCounterTicks() = counter.encoderPosition.baseUnitMagnitude
-
-  fun printCounterTicks() {
-    println("Counter ticks: ${getCounterTicks()}")
-  }
+  fun getCounterTicks() = counter.currentPosition.toDouble()
 
   fun resetCounter() {
-    println("Resetting counter")
     lastCounterTicks = getCounterTicks()
   }
 
   fun getNumBallsCounted(): Int {
-    printCounterTicks()
     val totalDegrees = abs(getCounterTicks() - lastCounterTicks) * degPerTick
-    var rotations = floor(totalDegrees / 120).toInt()
-    println("initial rotations: $rotations")
-    val remainder = (totalDegrees % 120).toInt()
-    // Threshold to count rotation
-    if (remainder > counterDegThreshold) {
-      println("remainder: $remainder")
-      rotations += 1
-    }
-    println("final rotations: $rotations")
-    return rotations
+    val rotations = floor(totalDegrees / 120).toInt()
+    return rotations + if ((totalDegrees % 120).toInt() > counterDegThreshold) 1 else 0
   }
 
   fun setTransferLEDColor(color: NextRGBIndicator.Color) = backLED.setColor(color)
 
-  override fun periodic() {
-    println("Transfer motor current: ${transferMotor.current}; overcurrent: ${transferMotor.isOverCurrent}; current alert: ${transferMotor.currentAlert}")
-  }
 }

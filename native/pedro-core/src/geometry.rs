@@ -121,40 +121,12 @@ impl Curve {
     }
 
     pub fn bezier(points: &[Vec2]) -> Result<Self, &'static str> {
-        if points.len() < 3 || points.iter().any(|point| !point.finite()) {
-            return Err("Bezier requires three or more finite points");
-        }
-        let degree = points.len() - 1;
-        let mut row = vec![0.0; points.len()];
-        let mut degree_row = row.clone();
-        degree_row[0] = 1.0;
-        for order in 1..=degree {
-            pascal_step(&mut degree_row, order);
-        }
-        row[0] = 1.0;
-        let mut coefficients = Vec::with_capacity(points.len());
-        for (order, basis) in degree_row.into_iter().enumerate() {
-            if order != 0 {
-                pascal_step(&mut row, order);
-            }
-            let coefficient = points
-                .iter()
-                .zip(&row)
-                .take(order + 1)
-                .fold(Vec2::ZERO, |sum, (point, entry)| {
-                    sum + *point * (entry * basis)
-                });
-            coefficients.push(coefficient);
-        }
-        if coefficients.iter().any(|value| !value.finite()) {
-            return Err("Bezier coefficients overflow");
-        }
+        let (coefficients, seeds) = prepare_bezier_projection(points)?;
         let mut curve = Bezier {
-            coefficients: coefficients.into_boxed_slice(),
-            seeds: [Vec2::ZERO; 11],
+            coefficients,
+            seeds,
             lengths: vec![(0., 0.)],
         };
-        curve.seeds = SEEDS.map(|t| curve.evaluate(t, 0));
         curve.subdivide((0., curve.seeds[0]), (1., curve.seeds[10]), 0);
         if !curve.lengths.last().unwrap().1.is_finite() {
             return Err("Bezier length overflows");
@@ -318,6 +290,43 @@ impl Bezier {
     }
 }
 
+/// Prepares the immutable geometry needed for closest-point queries without an arc-length table.
+pub fn prepare_bezier_projection(points: &[Vec2]) -> Result<(Box<[Vec2]>, [Vec2; 11]), &'static str> {
+    if points.len() < 3 || points.iter().any(|point| !point.finite()) {
+        return Err("Bezier requires three or more finite points");
+    }
+    let degree = points.len() - 1;
+    let mut row = vec![0.0; points.len()];
+    let mut degree_row = row.clone();
+    degree_row[0] = 1.0;
+    for order in 1..=degree {
+        pascal_step(&mut degree_row, order);
+    }
+    row[0] = 1.0;
+    let mut coefficients = Vec::with_capacity(points.len());
+    for (order, basis) in degree_row.into_iter().enumerate() {
+        if order != 0 {
+            pascal_step(&mut row, order);
+        }
+        let coefficient = points
+            .iter()
+            .zip(&row)
+            .take(order + 1)
+            .fold(Vec2::ZERO, |sum, (point, entry)| {
+                sum + *point * (entry * basis)
+            });
+        coefficients.push(coefficient);
+    }
+    if coefficients.iter().any(|value| !value.finite()) {
+        return Err("Bezier coefficients overflow");
+    }
+    let seeds = SEEDS.map(|t| evaluate_polynomial(&coefficients, t, 0));
+    if seeds.iter().any(|point| !point.finite()) {
+        return Err("Bezier projection seeds overflow");
+    }
+    Ok((coefficients.into_boxed_slice(), seeds))
+}
+
 fn evaluate_polynomial(coefficients: &[Vec2], t: f64, derivative: usize) -> Vec2 {
     let mut t_power = 1.0;
     coefficients.iter().enumerate().skip(derivative).fold(
@@ -357,7 +366,8 @@ impl Bezier {
 pub fn closest_bezier(coefficients: &[Vec2], seeds: &[Vec2; 11], point: Vec2, guess: f64) -> f64 {
     let mut best = 0.0;
     let mut distance = 1e9;
-    for (t, candidate) in SEEDS.into_iter().zip(*seeds).chain(std::iter::once((
+    let mut previous = seeds[0];
+    for (t, candidate) in SEEDS.into_iter().zip(seeds.iter().copied()).chain(std::iter::once((
         guess,
         evaluate_polynomial(coefficients, guess, 0),
     ))) {
@@ -366,9 +376,9 @@ pub fn closest_bezier(coefficients: &[Vec2], seeds: &[Vec2; 11], point: Vec2, gu
         if squared < distance {
             distance = squared;
             best = t;
+            previous = candidate;
         }
     }
-    let mut previous = evaluate_polynomial(coefficients, best, 0);
     for _ in 0..10 {
         let derivative = evaluate_polynomial(coefficients, best, 1);
         let second = evaluate_polynomial(coefficients, best, 2);

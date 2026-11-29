@@ -4,8 +4,6 @@ import com.bylazar.configurables.annotations.Configurable
 import com.pedropathing.math.Pose
 import com.pedropathing.math.Velocity
 import dev.nextftc.control.feedback.PIDController
-import dev.nextftc.control.feedforward.SimpleFeedforward
-import dev.nextftc.control.model.MotionState
 import dev.nextftc.hardware.actuators.NextFeedbackCRServo
 import dev.nextftc.hardware.actuators.NextMotor
 import dev.nextftc.hardware.actuators.NextServo
@@ -144,12 +142,6 @@ class Shooter : Mechanism {
     kD = shooterD
   )
 
-  private val shooterMotorFeedforward = SimpleFeedforward(
-    kV = shooterkV,
-    kS = 0.0,
-    kA = 0.0
-  )
-
   var autoAlign = false
 
   var hivePosition = HivePosition.RedAudience
@@ -168,6 +160,17 @@ class Shooter : Mechanism {
   // endregion
 
   fun initSystem() {
+    stopControl()
+    shooterMotorPID.reset()
+    turretPID.reset()
+    targetShooterVelocity = 3100.0.rpm
+  }
+
+  fun stopControl() {
+    nativeTeleop = null
+    autoAlign = false
+    turretPIDOn = false
+    stopShooter()
     leftTurretServo.power = 0.0
     rightTurretServo.power = 0.0
   }
@@ -411,99 +414,20 @@ class Shooter : Mechanism {
    * Automatically aligns the turret and shooter with the selected HIVE.
    */
   fun autoAlign(currentPosition: Pose) {
-    println("Aligning")
     val heading = currentPosition.heading()
-
-    // Calculate turret pivot offset in field coordinates.
     val offsetX = turretFBOffsetIn * cos(heading)
     val offsetY = turretFBOffsetIn * sin(heading)
-
-    val turretOffsetFieldCentric = Pose(offsetX, offsetY)
-    val turretFieldCentric = turretOffsetFieldCentric + currentPosition
-
-    // Vector from turret pivot to HIVE.
-    val vecToHive = (hivePosition.pose - turretFieldCentric).toVector2D()
-
-    val dx = vecToHive.x()
-    val dy = vecToHive.y()
-
-    // Default aiming vector is the direct vector to the HIVE.
-    var aimX = dx
-    var aimY = dy
-    var distanceForShot = hypot(dx, dy)
-
-//    // region Shoot on the Move
-//    if (
-//      shootOnMoveEnabled &&
-//      projectileHorizontalSpeedInPerSec > 0.0 &&
-//      projectileHorizontalSpeedInPerSec.isFinite() &&
-//      ::velocitySupplier.isInitialized
-//    ) {
-//      val fieldVelocity = velocitySupplier()
-//
-//      // Velocity of the turret pivot, including velocity caused by
-//      // rotation around the robot's center.
-//      val turretVx = fieldVelocity.vx - fieldVelocity.omega * offsetY
-//      val turretVy = fieldVelocity.vy + fieldVelocity.omega * offsetX
-//
-//      val flightTime = calculateInterceptTime(
-//        dx = dx,
-//        dy = dy,
-//        velocityX = turretVx,
-//        velocityY = turretVy,
-//        projectileSpeed = projectileHorizontalSpeedInPerSec
-//      )
-//
-//      // If no valid intercept exists, retain the direct aiming vector.
-//      if (flightTime != null) {
-//        val predictedAimX = dx - turretVx * flightTime
-//        val predictedAimY = dy - turretVy * flightTime
-//
-//        if (predictedAimX.isFinite() && predictedAimY.isFinite()) {
-//          aimX = predictedAimX
-//          aimY = predictedAimY
-//          distanceForShot = hypot(aimX, aimY)
-//        }
-//      }
-//    }
-//    // endregion
-
-    val angleToHive = atan2(aimY, aimX)
+    val dx = hivePosition.pose.x() - (currentPosition.x() + offsetX)
+    val dy = hivePosition.pose.y() - (currentPosition.y() + offsetY)
 
     if (turretAutoAlign) {
-      // Convert field-relative bearing into robot-relative angle.
-      val robotRelativeAngle = wrapRadians(heading - angleToHive)
-
-      println(
-        """
-    ----- AUTO ALIGN DEBUG -----
-    Robot X: ${currentPosition.x()}
-    Robot Y: ${currentPosition.y()}
-    Robot Heading: ${Math.toDegrees(heading)}
-
-    HIVE X: ${hivePosition.pose.x()}
-    HIVE Y: ${hivePosition.pose.y()}
-
-    Turret X: ${turretFieldCentric.x()}
-    Turret Y: ${turretFieldCentric.y()}
-
-    Field Bearing: ${Math.toDegrees(angleToHive)}
-    Target Turret: ${Math.toDegrees(robotRelativeAngle)}
-    Current Turret: ${Math.toDegrees(totalTurretAngle.baseUnitMagnitude)}
-    ----------------------------
-    """.trimIndent()
-      )
-
-      // Select the equivalent target angle nearest to the current
-      // continuous encoder position.
+      val relativeAngle = wrapRadians(heading - atan2(dy, dx) + hiveAlignmentTurretOffset.into(Radians))
       val currentTurretRadians = totalTurretAngle.baseUnitMagnitude
-
-      val continuousTarget = currentTurretRadians + wrapRadians(robotRelativeAngle - currentTurretRadians)
-
-      setTurretAngle(continuousTarget.radians + hiveAlignmentTurretOffset)
+      turretPIDOn = true
+      targetTurretAngle = (currentTurretRadians + wrapRadians(relativeAngle - currentTurretRadians)).radians
     }
-    println("Distance for shot: $distanceForShot")
     if (shooterAutoAlign) {
+      val distanceForShot = hypot(dx, dy)
       val shooterVelocity = (
           shooterVelocity1 * distanceForShot.pow(2) +
               shooterVelocity2 * distanceForShot +
@@ -559,16 +483,10 @@ class Shooter : Mechanism {
     } else if (shooterPIDOn) {
       shooterMotorPID.coefficients.kP = shooterP
       shooterMotorPID.coefficients.kD = shooterD
-      shooterMotorFeedforward.coefficients.kV = shooterkV
 
       val motorVelocity = shooterMotor1.encoderVelocity
-      val motorFF = shooterMotorFeedforward.calculate(
-        MotionState(
-          position = shooterMotor1.encoderPosition,
-          velocity = targetShooterVelocity
-        )
-      )
-
+      // Only velocity feedforward is configured for this motor.
+      val motorFF = shooterkV * targetShooterVelocity.baseUnitMagnitude
       val velocityError = (targetShooterVelocity - motorVelocity).baseUnitMagnitude
 
       val shooterPower = (shooterMotorPID.calculate(error = velocityError) + motorFF).coerceIn(-1.0, 1.0)

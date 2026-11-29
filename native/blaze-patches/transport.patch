@@ -1,5 +1,5 @@
 diff --git a/src/control/hardware.rs b/src/control/hardware.rs
-index 738194d..5c4664f 100644
+index 738194d..93c43c0 100644
 --- a/src/control/hardware.rs
 +++ b/src/control/hardware.rs
 @@ -1,6 +1,6 @@
@@ -18,7 +18,21 @@ index 738194d..5c4664f 100644
  use crate::sdk_proxy::send_proxy::register_packets;
  use crate::serialization::command::Command;
  
-@@ -199,6 +200,20 @@ impl LynxHub {
+@@ -109,11 +110,8 @@ impl LynxHub {
+     }
+     pub fn notify_receive_packet(&'static self, pack: &Packet) {
+         if let Some(w) = &self.is_over_rs {
+-            if w.0.is_full() {
+-                log::info!("already have data in rs485 unblocker!")
+-            } else {
+-                w.0.send(()).expect("could not send rs485 unblocker");
+-            }
++            // Repeated notifications share one token and must not block the reader.
++            let _ = w.0.try_send(());
+             log::trace!("notify all called! is full? {}", w.0.is_full());
+             self.last_packet_rec.swap((pack.clone(), Instant::now()));
+         }
+@@ -199,6 +197,20 @@ impl LynxHub {
          log::trace!("lynx writing packet {}", packet);
          self.prepare_send_packet(packet)
      }
@@ -39,7 +53,7 @@ index 738194d..5c4664f 100644
      pub fn send_lynx_packets(&'static self, lynx_command: Vec<crate::serialization::lynx_commands::base_lynx_command::LynxCommand>) -> Option<()> {
          let packets: Vec<Packet> = lynx_command.into_iter().map(|it| {
              let resp = LynxCommand(LynxCommandData { module: &self.module, command: it });
-@@ -242,6 +257,11 @@ impl LynxHub {
+@@ -242,6 +254,11 @@ impl LynxHub {
          self.send_motor_commands_i16(&out_power)
      }
      pub fn send_motor_commands_i16(&'static self, power: &[Option<i16>]) -> Option<()> {
@@ -198,7 +212,7 @@ index 6b59cfe..275a830 100644
      pub fn write(&self, packet: Packet, wait: Option<&'static LynxHub>) -> bool {
          log::trace!("data from java received! ref num:{}", packet.reference_number);
 diff --git a/src/sdk_proxy/send_proxy.rs b/src/sdk_proxy/send_proxy.rs
-index 743193b..77013b8 100644
+index 743193b..542f984 100644
 --- a/src/sdk_proxy/send_proxy.rs
 +++ b/src/sdk_proxy/send_proxy.rs
 @@ -1,31 +1,21 @@
@@ -240,7 +254,19 @@ index 743193b..77013b8 100644
  }
  pub(crate) fn register_packet(mg: &MessageList) -> u8 {
      let mut current_things = mg.lock().expect("could not lock MessageList");
-@@ -92,6 +82,7 @@ fn do_proxy(regular_rx: &Receiver<Packets>, ftcsdk_rx: &Receiver<Packet>, curren
+@@ -80,10 +70,7 @@ fn do_proxy(regular_rx: &Receiver<Packets>, ftcsdk_rx: &Receiver<Packet>, curren
+     select! {
+         recv(regular_rx) -> msg => {
+             log::trace!("ftc write proxy: got our packet");
+-            let mut packets = msg.expect("could not receive from regular rx");
+-            for packet in &mut packets {
+-                packet.checksum = packet.checksum();
+-            }
++            let packets = msg.expect("could not receive from regular rx");
+             if packets.is_empty() {
+                 return;
+             }
+@@ -92,6 +79,7 @@ fn do_proxy(regular_rx: &Receiver<Packets>, ftcsdk_rx: &Receiver<Packet>, curren
          recv(ftcsdk_rx) -> msg => {
              let mut packet = msg.expect("could not receive from ftcsdk tx");
              log::trace!("ftc write proxy: got FTC packet, msg num:{}, ref num:{}", packet.message_number, packet.reference_number);
@@ -248,10 +274,11 @@ index 743193b..77013b8 100644
              let x = register_packet(&current_things);
              let transform = IdTransform {
                  old_id: packet.message_number,
-@@ -109,8 +100,9 @@ fn do_proxy(regular_rx: &Receiver<Packets>, ftcsdk_rx: &Receiver<Packet>, curren
+@@ -108,9 +96,9 @@ fn do_proxy(regular_rx: &Receiver<Packets>, ftcsdk_rx: &Receiver<Packet>, curren
+             );
              packet.reference_number = transform.new_id;
              packet.message_number = transform.new_id; //TODO: determine if this is... a good idea
-             packet.checksum = packet.checksum(); //set checksum whoops
+-            packet.checksum = packet.checksum(); //set checksum whoops
 -            let mut lock = packets_to_watch.lock().unwrap();
 +            lock.retain(|entry| entry.sent_time.elapsed() < Duration::from_secs(1));
              lock.push(transform);
@@ -735,11 +762,31 @@ index 18411c5..7ea3782 100644
          } else { None }
      }
      fn get_bytes_len(&self) -> usize {
+diff --git a/src/serialization/mod.rs b/src/serialization/mod.rs
+index 6217e49..586a044 100644
+--- a/src/serialization/mod.rs
++++ b/src/serialization/mod.rs
+@@ -4,4 +4,5 @@ pub mod command_utils;
+ pub mod commands;
+ pub mod lynx_commands;
+ pub mod packet;
++mod wire_frame;
+ pub mod i2c_comms;
 diff --git a/src/serialization/packet.rs b/src/serialization/packet.rs
-index f7a303c..5d3d8d2 100644
+index f7a303c..d704847 100644
 --- a/src/serialization/packet.rs
 +++ b/src/serialization/packet.rs
-@@ -15,8 +15,10 @@ pub fn bytes_equal(a: &[u8], b: &[u8]) -> bool {
+@@ -2,7 +2,8 @@ use std::fmt::{Debug, Display, Formatter};
+ use crate::serialization::command::Command;
+ use crate::serialization::commands::{NackData};
+ 
+-pub const FRAME_BYTES: [u8; 2] = [68u8, 75u8];
++pub use super::wire_frame::FRAME_BYTES;
++use super::wire_frame::{HEADER_LEN, write_frame};
+ pub fn bytes_equal(a: &[u8], b: &[u8]) -> bool {
+     if a.len() != b.len() {
+         return false;
+@@ -15,8 +16,10 @@ pub fn bytes_equal(a: &[u8], b: &[u8]) -> bool {
          })
          .is_none();
  }
@@ -751,7 +798,7 @@ index f7a303c..5d3d8d2 100644
      pub packet_length: u16,
      pub dest_module_addr: u8,
      pub src_module_addr: u8,
-@@ -33,6 +35,20 @@ pub struct Packet {
+@@ -33,6 +36,20 @@ pub struct Packet {
      pub payload_data: Command,
      pub checksum: u8,
  }
@@ -772,7 +819,7 @@ index f7a303c..5d3d8d2 100644
  impl Display for Packet {
      fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
          write!(f,
-@@ -54,8 +70,14 @@ impl Debug for Packet {
+@@ -54,8 +71,14 @@ impl Debug for Packet {
      }
  }
  impl Packet {
@@ -787,7 +834,7 @@ index f7a303c..5d3d8d2 100644
              packet_length: 0,
              dest_module_addr: 0,
              src_module_addr: 0,
-@@ -74,6 +96,8 @@ impl Packet {
+@@ -74,6 +97,8 @@ impl Packet {
          let packet_id = command.to_packet_id();
          let packet_length = (11 + command.get_bytes_len()) as u16;
          let mut packet = Packet {
@@ -796,7 +843,7 @@ index f7a303c..5d3d8d2 100644
              packet_length,
              dest_module_addr,
              src_module_addr,
-@@ -90,12 +114,14 @@ impl Packet {
+@@ -90,12 +115,14 @@ impl Packet {
          bytes_equal(&data[0..2], &FRAME_BYTES)
      }
      pub fn from_data(data: &[u8]) -> Option<Packet> {
@@ -812,7 +859,7 @@ index f7a303c..5d3d8d2 100644
          let dest_module_addr = u8::from_le_bytes([data[4]]); //4
          let src_module_addr = u8::from_le_bytes([data[5]]); //5
          let message_number = u8::from_le_bytes([data[6]]); //6
-@@ -116,6 +142,8 @@ impl Packet {
+@@ -116,6 +143,8 @@ impl Packet {
          } //all except checksum byte are checked against checksum byte
          let command = Command::from_bytes(packet_id, &data[10..len as usize - 1], src_module_addr, dest_module_addr);
          let packet = Packet {
@@ -821,17 +868,122 @@ index f7a303c..5d3d8d2 100644
              packet_length: len,
              dest_module_addr,
              src_module_addr,
-@@ -221,6 +249,10 @@ impl Into<Packets> for Packet {
+@@ -147,39 +176,30 @@ impl Packet {
+             ))
+             .into()
+     }
++    fn addressing(&self) -> [u8; 4] {
++        [self.dest_module_addr, self.src_module_addr, self.message_number, self.reference_number]
++    }
++
+     pub fn encode(self, data: &mut [u8]) -> (usize, &mut [u8]) {
+-        data[0..2].copy_from_slice(&FRAME_BYTES); //0,1
+-        data[2..4].copy_from_slice(&self.packet_length.to_le_bytes()); //2,3
+-        data[4] = self.dest_module_addr; //4
+-        data[5] = self.src_module_addr; //5
+-        data[6] = self.message_number; //6
+-        data[7] = self.reference_number; //7
+-        data[8..10].copy_from_slice(&self.packet_id.to_le_bytes()); //8,9
++        let addressing = self.addressing();
+         let payload: Vec<u8> = self.payload_data.into();
+-        //data.extend_from_slice(payload.as_slice());
+-        //data.push(self.checksum);
+-        data[10..10+payload.len()].copy_from_slice(payload.as_slice());//10 maybe
+-        data[10+payload.len()] = self.checksum;//
+-        (11+payload.len(), &mut data[10+payload.len()+1..])
++        let len = write_frame(data, addressing, self.packet_id, &payload);
++        (len, &mut data[len..])
++    }
++
++    pub(crate) fn append_wire(self, out: &mut Vec<u8>) {
++        let addressing = self.addressing();
++        let payload: Vec<u8> = self.payload_data.into();
++        let start = out.len();
++        out.resize(start + HEADER_LEN + payload.len(), 0);
++        write_frame(&mut out[start..], addressing, self.packet_id, &payload);
+     }
+ }
+ impl Into<Vec<u8>> for Packet {
+-    fn into(mut self) -> Vec<u8> {
+-        self.checksum = self.checksum();
+-        let mut data = vec![0u8; 10];
+-        data[0..2].copy_from_slice(&FRAME_BYTES); //0,1
+-        data[2..4].copy_from_slice(&self.packet_length.to_le_bytes()); //2,3
+-        data[4] = self.dest_module_addr.to_le_bytes()[0]; //4
+-        data[5] = self.src_module_addr; //5
+-        data[6] = self.message_number; //6
+-        data[7] = self.reference_number; //7
+-        data[8..10].copy_from_slice(&self.packet_id.to_le_bytes()); //8,9
+-        let payload: Vec<u8> = self.payload_data.into();
+-        data.extend_from_slice(payload.as_slice());
+-        //data[10..10+payload.len()].copy_from_slice(payload.as_slice());//10 maybe
+-        //data[10+payload.len()] = self.checksum;//
+-        data.push(self.checksum);
+-        data
++    fn into(self) -> Vec<u8> {
++        let mut out = Vec::with_capacity(self.packet_length as usize);
++        self.append_wire(&mut out);
++        out
+     }
+ }
+ pub struct BSChecksum {
+@@ -221,13 +241,14 @@ impl Into<Packets> for Packet {
      }
  }
  impl Packet {
+-    pub fn conv_byte_vec(mut packets: Packets) -> Vec<u8> {
+-        let mut first: Vec<u8> = packets.remove(0).into();
+-        for i in packets.into_iter() {
+-            let vec: Vec<u8> = i.into();
+-            first.extend_from_slice(&vec)
+-        }
+-        first
 +    pub(crate) fn admit_write(&self, now: std::time::Instant) -> bool {
 +        self.tracked.as_ref().is_none_or(|tracked| tracked.admit(now))
 +    }
 +
-     pub fn conv_byte_vec(mut packets: Packets) -> Vec<u8> {
-         let mut first: Vec<u8> = packets.remove(0).into();
-         for i in packets.into_iter() {
++    pub fn conv_byte_vec(packets: Packets) -> Vec<u8> {
++        let mut out = Vec::new();
++        for packet in packets { packet.append_wire(&mut out); }
++        out
+     }
+ }
+ 
+diff --git a/src/serialization/wire_frame.rs b/src/serialization/wire_frame.rs
+new file mode 100644
+index 0000000..b1420e3
+--- /dev/null
++++ b/src/serialization/wire_frame.rs
+@@ -0,0 +1,29 @@
++pub(crate) const HEADER_LEN: usize = 11;
++pub const FRAME_BYTES: [u8; 2] = [0x44, 0x4b];
++
++pub(crate) fn write_frame(out: &mut [u8], addressing: [u8; 4], id: u16, payload: &[u8]) -> usize {
++    let len = HEADER_LEN + payload.len();
++    let wire_len = u16::try_from(len).expect("Lynx frame exceeds the length field");
++    out[..2].copy_from_slice(&FRAME_BYTES);
++    out[2..4].copy_from_slice(&wire_len.to_le_bytes());
++    out[4..8].copy_from_slice(&addressing);
++    out[8..10].copy_from_slice(&id.to_le_bytes());
++    out[10..len - 1].copy_from_slice(payload);
++    out[len - 1] = out[..len - 1].iter().copied().fold(0, u8::wrapping_add);
++    len
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn writes_exact_lynx_frames_in_a_shared_buffer() {
++        let mut out = [0xff; 30];
++        let first = write_frame(&mut out, [2, 0, 255, 255], 0x1000, &[]);
++        let second = write_frame(&mut out[first..], [173, 0, 1, 1], 0x1004, &[3, 0, 0xff]);
++        assert_eq!(&out[..first], &[0x44, 0x4b, 11, 0, 2, 0, 255, 255, 0, 0x10, 0xaa]);
++        assert_eq!(&out[first..first + second], &[0x44, 0x4b, 14, 0, 173, 0, 1, 1, 4, 0x10, 3, 0, 255, 0x62]);
++        assert_eq!(out[first + second], 0xff);
++    }
++}
 diff --git a/src/threads/mod.rs b/src/threads/mod.rs
 index f4d0e5e..3c21ce0 100644
 --- a/src/threads/mod.rs
@@ -857,10 +1009,30 @@ index 99f9625..631857b 100644
              reading.resize(num_to_read as usize, 0);
          }
 diff --git a/src/threads/send.rs b/src/threads/send.rs
-index 520fb60..276029e 100644
+index 520fb60..0213ec5 100644
 --- a/src/threads/send.rs
 +++ b/src/threads/send.rs
-@@ -36,13 +36,16 @@ where
+@@ -1,4 +1,4 @@
+-use crate::serialization::packet::{Packet, Packets};
++use crate::serialization::packet::Packets;
+ use crossbeam_channel::{Receiver, RecvError, Sender, select, unbounded};
+ use std::io::Write;
+ use std::panic::UnwindSafe;
+@@ -11,8 +11,6 @@ use crate::catch;
+ const BYTES_PER_SEC: f64 = 460800f64 / 10f64;
+ const BYTES_PER_MILLIS: f64 = BYTES_PER_SEC / 1000f64;
+ pub static SEND_SATURATION: AtomicU64 = AtomicU64::new(0);//fraction. when using this, conv to f32/64 and div by 256
+-const PERCENTAGE: f64 = 0.002;//not a percentage, it's out of SendSaturationType::MAX
+-//something is scuffed. we were seeing like, 200% write speeds that *cannot* happen.
+ 
+ //~ 43 bytes per millis
+ pub fn generate_write_threads<T>(mut port: T, running: &'static AtomicBool) -> Sender<Packets>
+@@ -32,17 +30,20 @@ where
+                     get_current_thread_priority().expect("could not get thread priority read - 2"),
+                 );
+             }
+-            let mut start = Instant::now();
++            let mut bytes = Vec::with_capacity(128);
              let mut lens = [(Instant::now(), 0usize); 100];
              let mut lens_id = 0usize;
              while running.load(Ordering::SeqCst) {
@@ -878,6 +1050,51 @@ index 520fb60..276029e 100644
                  log::trace!(
                      "writing {} packets: ref num:{} len:{}, command:{}",
                      x.len(),
+@@ -50,31 +51,23 @@ where
+                     x[0].packet_length,
+                     x[0].payload_data
+                 );
+-                let datas: Vec<u8> = Packet::conv_byte_vec(x);
+-                log::trace!("-EVADEBUG- write bytes to lynx: {:?}", datas);
+-                let len = datas.len();
+-                port.write_all(datas.as_slice()).unwrap();
++                bytes.clear();
++                for packet in x {
++                    packet.append_wire(&mut bytes);
++                }
++                port.write_all(&bytes).unwrap();
+ 
+-                lens[lens_id % lens.len()] = (Instant::now(), len);
++                let sent_at = Instant::now();
++                lens[lens_id % lens.len()] = (sent_at, bytes.len());
+                 lens_id += 1;
+                 const WINDOW: u64 = 10;
+                 const LIMIT: Duration = Duration::from_millis(WINDOW);
+-                let mut bytes_sent_in_duration = 0;
+-                for i in lens {
+-                    if i.0.elapsed() > LIMIT {
+-                        continue
+-                    }
+-                    bytes_sent_in_duration += i.1;
+-                }
+-                let avg_saturation = (bytes_sent_in_duration as f64 / WINDOW as f64) / BYTES_PER_MILLIS;
+-                /*let elapsed = start.elapsed();
+-                let ms = elapsed.as_secs_f64() * 1000.0 + elapsed.subsec_micros() as f64 / 1000.0;
+-                let bytes_per_millis = datas.len() as f64 / ms;
+-                let saturation = bytes_per_millis / BYTES_PER_MILLIS;
+-                let avg_saturation = saturation * PERCENTAGE
+-                    + f64::from_bits(SEND_SATURATION.load(Ordering::SeqCst)) * (1.0 - PERCENTAGE);*/
+-                SEND_SATURATION.store(avg_saturation.to_bits(), Ordering::SeqCst);
+-                start = Instant::now();
++                let recent_bytes: usize = lens.iter()
++                    .filter(|(time, _)| sent_at.duration_since(*time) <= LIMIT)
++                    .map(|(_, bytes)| bytes)
++                    .sum();
++                let saturation = (recent_bytes as f64 / WINDOW as f64) / BYTES_PER_MILLIS;
++                SEND_SATURATION.store(saturation.to_bits(), Ordering::Relaxed);
+             }
+         }, "hw send");
+     });
 diff --git a/src/threads/tracked_io.rs b/src/threads/tracked_io.rs
 new file mode 100644
 index 0000000..e5d92ed
@@ -955,7 +1172,7 @@ index 0000000..e5d92ed
 +    }
 +}
 diff --git a/src/threads/usb_handler.rs b/src/threads/usb_handler.rs
-index 4493f98..9f6c8f8 100644
+index 4493f98..251a2ad 100644
 --- a/src/threads/usb_handler.rs
 +++ b/src/threads/usb_handler.rs
 @@ -13,7 +13,7 @@ use std::rc::Rc;
@@ -967,7 +1184,16 @@ index 4493f98..9f6c8f8 100644
  use spin_sleep::sleep;
  
  pub fn start_usb_write_thread() -> Sender<Packets> {
-@@ -36,7 +36,10 @@ pub fn start_usb_write_thread() -> Sender<Packets> {
+@@ -26,7 +26,7 @@ pub fn start_usb_write_thread() -> Sender<Packets> {
+             let class_loader = get_class_loader(env, object);
+             let mut blazeftc_class = load_class(env, &class_loader, "dev.anygeneric.blazeftc.BlazeFTC");
+             //no sense making it small
+-            let mut bytes = vec![0u8; 2048];
++            let mut bytes = Vec::with_capacity(2048);
+             loop {
+                 do_write_thread(env, &mut rx, &blazeftc_class, &mut bytes);
+             }
+@@ -36,17 +36,17 @@ pub fn start_usb_write_thread() -> Sender<Packets> {
      tx
  }
  fn do_write_thread(env: &mut Env, tx: &mut Receiver<Packets>, class: &JClass, vec: &mut Vec<u8>) {
@@ -977,9 +1203,24 @@ index 4493f98..9f6c8f8 100644
 +    packets.retain(|packet| packet.admit_write(now));
 +    if packets.is_empty() { return; }
      let packets_len = packets.len();
-     let mut bytes = 0;
-     let mut buf = vec.as_mut_slice();
-@@ -67,11 +70,12 @@ pub fn start_usb_read_thread() -> Receiver<Packet> {
+-    let mut bytes = 0;
+-    let mut buf = vec.as_mut_slice();
+-    for i in packets {
+-        let (add, tbuf) = i.encode(buf);
+-        buf = tbuf;
+-        bytes += add;
++    vec.clear();
++    for packet in packets {
++        packet.append_wire(vec);
+     }
+-    log::trace!("usb writing {} packets as {} bytes", packets_len, bytes);
+-    let arr = env.byte_array_from_slice(&vec[0..bytes]).expect("could not create byte array from slice");
++    log::trace!("usb writing {} packets as {} bytes", packets_len, vec.len());
++    let arr = env.byte_array_from_slice(vec).expect("could not create byte array from slice");
+     //    public static void writeToUsb(byte[] b, int bytes)
+     env.call_static_method(class,
+                                         jni_str!("writeToUsb"),
+@@ -67,11 +67,12 @@ pub fn start_usb_read_thread() -> Receiver<Packet> {
              let blazeftc_class = load_class(env, &class_loader, "dev.anygeneric.blazeftc.BlazeFTC");
              const LEN: usize = 1024;
              let mut bytes = [0u8; LEN];
@@ -993,7 +1234,7 @@ index 4493f98..9f6c8f8 100644
                  match pack {
                      None => {log::info!("usb read thread derailed!!!"); assume_locked = false;}
                      Some(it) => {tx.send(it).expect("usb read could not send");}
-@@ -82,12 +86,12 @@ pub fn start_usb_read_thread() -> Receiver<Packet> {
+@@ -82,12 +83,12 @@ pub fn start_usb_read_thread() -> Receiver<Packet> {
      });
      rx
  }
@@ -1008,7 +1249,7 @@ index 4493f98..9f6c8f8 100644
                  if vec[pos] == FRAME_BYTES[0] {
                      log::info!("usb read good byte 1: {}", vec[0]);
                      pos = 1;
-@@ -95,7 +99,7 @@ fn do_read_thread(env: &mut Env, blazeftc: &JClass, vec: &mut [u8], bytes: &JByt
+@@ -95,7 +96,7 @@ fn do_read_thread(env: &mut Env, blazeftc: &JClass, vec: &mut [u8], bytes: &JByt
                      log::info!("usb read bad byte 1: {}", vec[0]);
                  }
              }
@@ -1017,7 +1258,7 @@ index 4493f98..9f6c8f8 100644
              if vec[pos] == FRAME_BYTES[1] {
                  pos = 2;
              } else {
-@@ -107,28 +111,22 @@ fn do_read_thread(env: &mut Env, blazeftc: &JClass, vec: &mut [u8], bytes: &JByt
+@@ -107,28 +108,22 @@ fn do_read_thread(env: &mut Env, blazeftc: &JClass, vec: &mut [u8], bytes: &JByt
          *assume_lock = true;
      }
      //either the next two bytes (the length, a u16), or all four if we were already locked
@@ -1056,7 +1297,7 @@ index 4493f98..9f6c8f8 100644
              }
          }
          Err(it) => {
-@@ -138,5 +136,4 @@ fn do_read(env: &mut Env, blaze: &JClass, vec: &mut [u8], bytes: &JByteArray, po
+@@ -138,5 +133,4 @@ fn do_read(env: &mut Env, blaze: &JClass, vec: &mut [u8], bytes: &JByteArray, po
              panic!("Failure while: {}", "USB Read Thread")
          }
      }

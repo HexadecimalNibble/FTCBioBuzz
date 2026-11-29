@@ -52,7 +52,6 @@ class Intake : Mechanism {
     while (true) {
       val now = System.nanoTime()
       if (distanceSensor.isTriggered) {
-        println("Distance sensor triggered")
         // Start a new timing window if one hasn't started
         val start = activeSince ?: now.also {
           activeSince = it

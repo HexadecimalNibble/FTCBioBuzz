@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.opmodes
 
 import NewCommandGamepad
 import com.pedropathing.follower.ManualDrive
+import com.pedropathing.ivy.Scheduler
 import com.pedropathing.ivy.commands.Commands.instant
 import com.pedropathing.math.Pose
 import dev.nextftc.robot.opmode.BulkReadHook
@@ -27,7 +28,8 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
   lateinit var shooterController: NewCommandGamepad
   val follower = PedroConstants.create(hardwareMap, true, null, BuildConfig.PEDRO_FAST_TELEOP)
   private var fastTeleop: FastTeleop? = null
-  private var fastProfileStarted = false
+  private var started = false
+  private var restoredPose = false
   private var lastPoseSamples = 0L
   private var poseRate = 0.0
   private var lastGamepadTimestamp = 0L
@@ -58,9 +60,9 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
       RobotData.allianceColor = null
     }
 
-    if (RobotData.pose != null) {
-      println("Setting saved pose: ${RobotData.pose}")
-      follower.setPose(RobotData.pose)
+    if (!restoredPose) {
+      RobotData.pose?.let { follower.setPose(it) }
+      restoredPose = true
     }
 
     // Set alliance color if not previously set
@@ -80,10 +82,7 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
       fastTeleop?.close()
     } finally {
       try {
-        if (fastProfileStarted) {
-          robot.shooter.nativeTeleop = null
-          robot.shooter.stopShooter()
-        }
+        if (started) robot.finishOpMode()
       } finally {
         PedroConstants.endBlaze(follower)
       }
@@ -91,12 +90,14 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
   }
 
   override fun start() {
+    if (Thread.currentThread().isInterrupted) return
+    robot.shooter.initSystem()
+    started = true
     if (BuildConfig.PEDRO_FAST_TELEOP) {
       fastTeleop = FastTeleop.prepare(hardwareMap, follower)
     }
     try {
       PedroConstants.startBlaze(follower)
-      fastProfileStarted = BuildConfig.PEDRO_FAST_TELEOP
       fastTeleop?.let { session ->
         if (!session.activate()) {
           session.close()
@@ -169,7 +170,8 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
 
     // endregion * Driver *
     // region * Shooter *
-    shooterController.cross.and(driverController.share.negate().and(driverController.options.negate())).onTrue(robot.autoShoot())
+    val shootCommand = robot.autoShoot()
+    shooterController.cross.and(driverController.share.negate().and(driverController.options.negate())).onTrue(shootCommand)
 
     // region Turret
     shooterController.options.and(shooterController.leftTrigger.isOver(0.2)).onTrue(instant {
@@ -199,10 +201,12 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
 
     shooterController.square.onTrue(instant {
       robot.shooter.autoAlign = false
-      robot.stopAutoShoot()
+      Scheduler.cancel(shootCommand)
+      robot.stopFeeding()
     })
 
     shooterController.circle.onTrue(instant {
+      robot.shooter.autoAlign = false
       robot.shooter.stopShooter()
     })
 
@@ -243,9 +247,6 @@ class Teleop(val robot: BiobuzzRobot) : NextOpMode(robot, BulkReadHook), HexOpMo
       robot.shooter.setShooterVelocity(2300.0.rpm)
     })
     // endregion * Shooter *
-
-    // Initialize shooter subsystem
-    robot.shooter.initSystem()
 
     when (RobotData.allianceColor) {
       AllianceColor.Red -> robot.shooter.hivePosition = HivePosition.RedAudience

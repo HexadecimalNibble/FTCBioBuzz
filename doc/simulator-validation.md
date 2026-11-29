@@ -55,6 +55,11 @@ counter only includes shots launched during Teleop.
 Simulated balls travel at the slower of the intake and transfer roller
 speeds. This makes spin-up, reversal, and reduced power affect collection and
 feed timing. The full-speed transit times still need measured robot data.
+Automatic collection and shooting stop both rollers and close the blocker
+when the intake or transfer reports overcurrent after the 250 ms startup
+grace period. The simulator tests a stalled transfer through the configured
+motor current alert and verifies that a new collection request works after
+the load is cleared.
 
 The simulator exercises the SDK backend. Android Blaze transactions, actual
 radio input, servo behavior, ball pickup and flywheel load remain physical

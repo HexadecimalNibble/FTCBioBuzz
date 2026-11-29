@@ -11,6 +11,8 @@ import dev.nextftc.robot.coroutine.command
 import dev.nextftc.units.milliseconds
 import org.firstinspires.ftc.teamcode.StopActions
 
+private const val TRANSPORT_STARTUP_GRACE_NS = 250_000_000L
+
 class BiobuzzRobot : NextRobot {
   val intake: Intake = Intake()
   val transfer: Transfer = Transfer()
@@ -25,7 +27,7 @@ class BiobuzzRobot : NextRobot {
       intake.startIntake()
       transfer.resetCounter()
       transfer.setTransferLEDColor(NextRGBIndicator.Color.RED)
-      wait(0.25)
+      wait(TRANSPORT_STARTUP_GRACE_NS / 1_000_000_000.0)
       await(race(
         waitForIvyCondition { transfer.getNumBallsCounted() > 3 },
         sequential(
@@ -34,7 +36,7 @@ class BiobuzzRobot : NextRobot {
           intake.waitForContinuousDistanceSensorDetection(250.0.milliseconds)
         ),
         intake.waitForContinuousDistanceSensorDetection(750.0.milliseconds),
-        waitForIvyCondition { intake.intakeMotorOverCurrent() }
+        waitForIvyCondition { transportOverCurrent() }
       ))
     } finally {
       stopFeeding()
@@ -48,13 +50,22 @@ class BiobuzzRobot : NextRobot {
       shooter.disengageBlocker()
       intake.startIntake()
       transfer.startTransfer()
-      val end = System.nanoTime() + 1_000_000_000L
-      waitUntil { !canFeed() || System.nanoTime() - end >= 0L }
-      if (canFeed()) transfer.setTransferLEDColor(NextRGBIndicator.Color.RED)
+      val started = System.nanoTime()
+      var overCurrent = false
+      waitUntil {
+        if (!canFeed()) return@waitUntil true
+        val elapsed = System.nanoTime() - started
+        overCurrent = elapsed >= TRANSPORT_STARTUP_GRACE_NS && transportOverCurrent()
+        overCurrent || elapsed >= 1_000_000_000L
+      }
+      if (!overCurrent && canFeed()) transfer.setTransferLEDColor(NextRGBIndicator.Color.RED)
     } finally {
       stopFeeding()
     }
   }.requiring(shooter, intake, transfer)
+
+  private fun transportOverCurrent(): Boolean =
+    intake.intakeMotorOverCurrent() || (transfer.transferMotorRunning && transfer.transferMotorOverCurrent())
 
   fun stopFeeding() {
     StopActions.runAll(intake::stopIntake, transfer::stopTransfer, shooter::engageBlocker)

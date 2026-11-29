@@ -379,6 +379,36 @@ public final class Simulate {
         assertEquals(0.43, hardware.blocker, 0.0);
     }
 
+    @Test(timeout = 10000)
+    public void stalledTransferStopsIntakeAndAllowsANewRequestAfterClearing() throws Exception {
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        hardware.transfer.setLoad(30);
+        mode.gamepad1.cross = true;
+        runUntil(() -> hardware.intake.getPower() > 0 && hardware.transfer.isOverCurrent(), 1200);
+        assertEquals("The simulated jam must prevent the transfer from turning", 0, hardware.transfer.getRPM(), 0);
+        runUntil(() -> hardware.transfer.getPower() == 0.0, 600);
+        assertFeedStopped();
+
+        hardware.transfer.setLoad(1);
+        mode.gamepad1.cross = false;
+        tick();
+        mode.gamepad1.cross = true;
+        runUntil(() -> hardware.intake.getPower() > 0 && hardware.transfer.getPower() > 0, 500);
+    }
+
+    @Test(timeout = 10000)
+    public void stalledTransferStopsShootingAndClosesBlocker() throws Exception {
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        hardware.transfer.setLoad(30);
+        mode.gamepad2.cross = true;
+        runUntil(() -> hardware.intake.getPower() > 0 && hardware.transfer.isOverCurrent(), 1200);
+        assertEquals(0.43, hardware.blocker, 0.0);
+        runUntil(() -> hardware.transfer.getPower() == 0.0, 600);
+        assertFeedStopped();
+    }
+
     @Test(timeout = 15000)
     public void autoStopDuringFeedingLeavesOutputsNeutral() throws Exception {
         startMode(new SimNextOpMode.AutonomousMode());

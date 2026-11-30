@@ -284,6 +284,29 @@ public final class SimBiobuzzHardwareTest {
         assertTrue("The staged ball should arrive once the transfer has moved far enough", sensor.getState());
     }
 
+    @Test public void partiallyCollectedBallKeepsItsProgressAcrossAStopAndRestart() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
+        hardware.intake.setPower(-1);
+        hardware.transfer.setPower(-1);
+        hardware.advancePhysics(0.65);
+        assertEquals(2, hardware.ballsLoaded());
+
+        hardware.intake.setPower(1);
+        hardware.transfer.setPower(1);
+        hardware.advancePhysics(1.0);
+        hardware.offerIntakeBall();
+        hardware.advancePhysics(0.24);
+        assertEquals("The ball is still in transit", 2, hardware.ballsLoaded());
+
+        hardware.resetAt(1_000_000_000L);
+        hardware.prepareOpModeAt(false, 1_200_000_000L);
+        assertEquals("Stopping must not complete the transfer", 2, hardware.ballsLoaded());
+        hardware.intake.setPower(1);
+        hardware.transfer.setPower(1);
+        hardware.advancePhysics(0.16);
+        assertEquals("The ball should only need the remaining travel", 3, hardware.ballsLoaded());
+    }
+
     @Test public void fieldBallPickupRequiresThePhysicalIntakeToReachIt() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware();
         hardware.intake.setPower(-1);
@@ -323,6 +346,23 @@ public final class SimBiobuzzHardwareTest {
         hardware.advancePhysics(0.5);
         assertEquals(0, hardware.shots);
         assertEquals("A shot launched in Auto should not count as a Teleop hit", 0, hardware.hits);
+    }
+
+    @Test public void brieflyClosingTheBlockerPausesAnInProgressShot() {
+        SimBiobuzzHardware hardware = readyToShoot(0);
+        Servo gate = hardware.get(Servo.class, "BlockerServo");
+        hardware.advancePhysics(0.12);
+        assertEquals(0, hardware.shots);
+
+        gate.setPosition(Shooter.BLOCKER_ENGAGED_POSITION);
+        hardware.advancePhysics(0.25);
+        assertEquals(0, hardware.shots);
+        assertEquals(3, hardware.ballsLoaded());
+
+        gate.setPosition(Shooter.BLOCKER_RETRACTED_POSITION);
+        hardware.advancePhysics(0.10);
+        assertEquals(1, hardware.shots);
+        assertEquals(2, hardware.ballsLoaded());
     }
 
     @Test public void ballLoadReducesEncoderSpeedAndCarriesIntoTheNextShot() {

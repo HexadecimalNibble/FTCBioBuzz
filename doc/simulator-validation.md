@@ -66,7 +66,10 @@ still in flight when Teleop starts can finish its flight, and the Teleop hit
 counter only includes shots launched during Teleop.
 Simulated balls travel at the slower of the intake and transfer roller
 speeds. This makes spin-up, reversal, and reduced power affect collection and
-feed timing. The full-speed transit times still need measured robot data.
+feed timing. A paused path retains its partial travel, including across
+STOP and Teleop INIT. An actual change of transport path starts a new transit.
+The model freezes ball travel while the roller commands are off. The
+full-speed transit times still need measured robot data.
 Automatic collection and shooting stop both rollers and close the blocker
 when the intake or transfer reports overcurrent after the 250 ms startup
 grace period. The simulator tests a stalled transfer through the configured

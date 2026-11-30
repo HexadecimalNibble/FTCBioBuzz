@@ -81,7 +81,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     double turretAngle;
     double blocker;
     private double fullSpeedFeedSeconds;
-    private FeedAction lastFeedAction = FeedAction.NONE;
+    private FeedAction transitAction = FeedAction.NONE;
     private int offeredBalls;
     private int balls;
     private int transferEncoderTicks;
@@ -207,6 +207,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             offeredBalls = 0;
             projectiles.clear();
             resetFieldBalls();
+            fullSpeedFeedSeconds = 0;
+            transitAction = FeedAction.NONE;
         }
         shots = movingShots = hits = 0;
         droppedPhysicsSeconds = 0;
@@ -227,8 +229,6 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         stopMotor(transfer);
         leftTurret.reset();
         rightTurret.reset();
-        fullSpeedFeedSeconds = 0;
-        lastFeedAction = FeedAction.NONE;
         lastUpdateNanos = 0;
         deltaTime = 0;
         if (disabledSinceNanos == null) disabledSinceNanos = now;
@@ -432,25 +432,25 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         double intakeSpeed = intake.getRPM() / intake.getMaxRPM();
         double transferSpeed = transfer.getRPM() / transfer.getMaxRPM();
         FeedAction action = feedAction(intakeSpeed, transferSpeed);
-        if (action != lastFeedAction) {
+        if (action == FeedAction.NONE) return;
+        if (action != transitAction) {
             fullSpeedFeedSeconds = 0;
-            lastFeedAction = action;
+            transitAction = action;
         }
-        if (action != FeedAction.NONE) {
-            // A ball can only move through the pair as fast as its slower roller.
-            fullSpeedFeedSeconds += seconds * Math.min(Math.abs(intakeSpeed), Math.abs(transferSpeed));
-            if (fullSpeedFeedSeconds >= action.fullSpeedSeconds) {
-                fullSpeedFeedSeconds -= action.fullSpeedSeconds;
-                if (action == FeedAction.COLLECT) {
-                    offeredBalls--;
-                    balls++;
-                    transferEncoderTicks += 8192 / 3;
-                } else {
-                    balls--;
-                    if (action == FeedAction.SHOOT) launch();
-                    if (action == FeedAction.EJECT) transferEncoderTicks -= 8192 / 3;
-                }
-            }
+        // A ball can only move through the pair as fast as its slower roller.
+        fullSpeedFeedSeconds += seconds * Math.min(Math.abs(intakeSpeed), Math.abs(transferSpeed));
+        if (fullSpeedFeedSeconds < action.fullSpeedSeconds) return;
+        fullSpeedFeedSeconds -= action.fullSpeedSeconds;
+        if (action == FeedAction.COLLECT) {
+            offeredBalls--;
+            balls++;
+            transferEncoderTicks += 8192 / 3;
+            if (offeredBalls == 0 || balls >= CAPACITY) fullSpeedFeedSeconds = 0;
+        } else {
+            balls--;
+            if (action == FeedAction.SHOOT) launch();
+            if (action == FeedAction.EJECT) transferEncoderTicks -= 8192 / 3;
+            if (balls == 0) fullSpeedFeedSeconds = 0;
         }
     }
 

@@ -27,6 +27,11 @@ reading and the chassis state. Resetting odometry leaves the chassis in place.
 Teleop takes the live Pinpoint pose across the transition without recalibrating
 the IMU. The handoff test moves the chassis between Auto STOP and Teleop INIT,
 then checks that Teleop sees that movement.
+STOP clears the simulated output commands while preserving chassis momentum,
+flywheel spin and encoder counts. The simulator advances the disabled
+interval before the next INIT reads Pinpoint. It uses the modeled zero-power
+behavior and caps catch-up at 30 seconds. Disabled coasting on the hubs still
+needs a measured run.
 Pinpoint calibrates when powered on, and the manufacturer specifies that the
 robot must be stationary during calibration.
 [goBILDA Pinpoint user guide](https://www.gobilda.com/content/user_manuals/3110-0002-0001%20User%20Guide.pdf)

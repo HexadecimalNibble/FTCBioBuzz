@@ -56,6 +56,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
 
     private static final double MAX_PHYSICS_STEP_SECONDS = 0.005;
     private static final double MAX_CATCH_UP_SECONDS = 0.100;
+    private static final double MAX_DISABLED_CATCH_UP_SECONDS = 30.0;
 
     final SimulatedMecanum drive;
     final BiobuzzSimPinpoint pinpoint;
@@ -67,6 +68,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private final Map<String, DcMotorImplEx> nextMotors = new HashMap<>();
     private final List<Wheel> wheels = new ArrayList<>();
     private long lastUpdateNanos;
+    private Long disabledSinceNanos;
     private double deltaTime;
     private double droppedPhysicsSeconds;
     private final List<Projectile> projectiles = new ArrayList<>();
@@ -177,9 +179,25 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     }
 
     void prepareOpMode(boolean autonomous) {
+        prepareOpModeAt(autonomous, System.nanoTime());
+    }
+
+    void prepareOpModeAt(boolean autonomous, long now) {
+        if (disabledSinceNanos != null) {
+            // FTCodeSim stops ticking the hardware between OpModes. Advance only
+            // neutral physics before the next OpMode reads its first sensor samples.
+            double idleSeconds = Math.max(0, (now - disabledSinceNanos) * 1e-9);
+            advanceDisabledPhysics(Math.min(idleSeconds, MAX_DISABLED_CATCH_UP_SECONDS));
+            disabledSinceNanos = null;
+            lastUpdateNanos = now;
+        }
         pinpoint.allowAutoPlacement(autonomous);
         runNumber++;
         if (autonomous) {
+            // A new autonomous scenario will place the robot at its selected start.
+            MotionVector fieldPose = drive.getPosition();
+            drive.reset();
+            drive.setPosition(fieldPose);
             balls = CAPACITY;
             offeredBalls = 0;
             projectiles.clear();
@@ -190,21 +208,31 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     }
 
     @Override public void reset() {
-        MotionVector fieldPose = drive.getPosition();
-        super.reset();
-        drive.setPosition(fieldPose);
+        resetAt(System.nanoTime());
+    }
+
+    void resetAt(long now) {
+        // Reset controls without clearing position, momentum, or encoder travel.
         for (Wheel wheel : wheels) {
-            wheel.physical.reset();
+            wheel.physical.setPower(0.0);
             wheel.direction = DcMotorSimple.Direction.FORWARD;
         }
+        stopMotor(flywheel);
+        stopMotor(intake);
+        stopMotor(transfer);
         leftTurret.reset();
         rightTurret.reset();
         fullSpeedFeedSeconds = 0;
         lastFeedAction = FeedAction.NONE;
         lastUpdateNanos = 0;
         deltaTime = 0;
+        if (disabledSinceNanos == null) disabledSinceNanos = now;
         pinpoint.allowAutoPlacement(false);
-        pinpoint.update();
+    }
+
+    private static void stopMotor(SimMotor motor) {
+        motor.setPower(0.0);
+        motor.setDirection(DcMotorSimple.Direction.FORWARD);
     }
 
     @Override public double getVoltage() { return battery.getVoltage(); }
@@ -268,13 +296,33 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         int steps = Math.max(1, (int) Math.ceil(seconds / MAX_PHYSICS_STEP_SECONDS));
         double step = seconds / steps;
         for (int i = 0; i < steps; i++) {
-            flywheel.update(step);
-            intake.update(step);
-            transfer.update(step);
-            drive.update(step);
-            updateMechanisms(step);
+            advancePhysicsStep(step);
         }
+        logMechanisms();
         logFieldBalls();
+    }
+
+    private void advanceDisabledPhysics(double seconds) {
+        while (seconds > 0 && hasMotion()) {
+            double step = Math.min(seconds, MAX_PHYSICS_STEP_SECONDS);
+            advancePhysicsStep(step);
+            seconds -= step;
+        }
+    }
+
+    private boolean hasMotion() {
+        MotionVector velocity = drive.getVelocity();
+        return velocity.x != 0 || velocity.y != 0 || velocity.theta != 0
+                || flywheel.getRPM() != 0 || intake.getRPM() != 0 || transfer.getRPM() != 0
+                || !projectiles.isEmpty();
+    }
+
+    private void advancePhysicsStep(double seconds) {
+        flywheel.update(seconds);
+        intake.update(seconds);
+        transfer.update(seconds);
+        drive.update(seconds);
+        updateMechanisms(seconds);
     }
 
     private DcMotorImplEx wheel(String name, int mountingSign) {
@@ -399,6 +447,9 @@ final class SimBiobuzzHardware extends SimHardwareMap {
                 }
             }
         }
+    }
+
+    private void logMechanisms() {
         logProjectiles();
         Logger.recordOutput("Biobuzz/Balls loaded", balls);
         Logger.recordOutput("Biobuzz/Turret angle (degrees)", Math.toDegrees(turretAngle));

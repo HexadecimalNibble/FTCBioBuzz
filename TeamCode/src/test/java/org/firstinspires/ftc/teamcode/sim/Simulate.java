@@ -6,9 +6,6 @@ import com.pedropathing.math.Velocity;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Gamepad;
-import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
-import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
-import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.codeblooded.ftcodesim.ascope.SeasonField;
 import org.codeblooded.ftcodesim.ascope.boundaries.MotionVector;
 import org.codeblooded.ftcodesim.hardware.devices.SimTelemetry;
@@ -126,20 +123,19 @@ public final class Simulate {
         // The robot can roll or be nudged after Auto stops and before Teleop INIT.
         MotionVector parked = hardware.drive.getPosition();
         hardware.drive.setPosition(new MotionVector(parked.x - 3, parked.y + 2, parked.theta + 0.15));
-        hardware.pinpoint.update();
-        Pose2D latestReading = hardware.pinpoint.getPosition();
         int calibrationCount = hardware.pinpoint.imuCalibrationCount;
         assertTrue("Auto INIT should still request IMU calibration", calibrationCount > 0);
         startMode(new SimNextOpMode.TeleopMode());
         mode.init_loop();
         mode.start();
         Teleop teleop = (Teleop) mode.mode;
-        tick();
+        mode.loop();
+        MotionVector physicalAtHandoff = hardware.drive.getPosition();
         Pose handoff = teleop.getFollower().pose();
         assertEquals("Teleop must keep movement tracked after Auto",
-                latestReading.getX(DistanceUnit.INCH), handoff.x(), 0.01);
-        assertEquals(latestReading.getY(DistanceUnit.INCH), handoff.y(), 0.01);
-        assertEquals(0, Math.IEEEremainder(handoff.heading() - latestReading.getHeading(AngleUnit.RADIANS),
+                physicalAtHandoff.x, handoff.x(), 0.01);
+        assertEquals(physicalAtHandoff.y, handoff.y(), 0.01);
+        assertEquals(0, Math.IEEEremainder(handoff.heading() - physicalAtHandoff.theta,
                 2 * Math.PI), 0.01);
         assertEquals("Teleop must not recalibrate while the robot may be moving",
                 calibrationCount, hardware.pinpoint.imuCalibrationCount);
@@ -148,6 +144,29 @@ public final class Simulate {
     @Test(timeout = 35000)
     public void hiveUpRed() throws Exception {
         runAuto(RobotAuto.HiveUp, false);
+    }
+
+    @Test(timeout = 10000)
+    public void nextTeleopStartsFromThePoseAfterDisabledCoast() throws Exception {
+        startMode(new SimNextOpMode.TeleopMode());
+        runTeleopWithDriveAndShooterActive();
+        runUntil(() -> hardware.drive.getVelocity().magnitude() > 20 && hardware.flywheel.getRPM() > 1000, 2500);
+
+        mode.stop();
+        hardware.reset();
+        MotionVector atStop = hardware.drive.getPosition();
+        int calibrationCount = hardware.pinpoint.imuCalibrationCount;
+        Thread.sleep(250);
+
+        startMode(new SimNextOpMode.TeleopMode());
+        Teleop teleop = (Teleop) mode.mode;
+        Pose atInit = teleop.getFollower().pose();
+        double distanceAfterStop = Math.hypot(atInit.x() - atStop.x, atInit.y() - atStop.y);
+        assertTrue("Teleop should see the disabled motion, measured " + distanceAfterStop + " inches",
+                distanceAfterStop > 0.5);
+        assertEquals(calibrationCount, hardware.pinpoint.imuCalibrationCount);
+        assertTrue("The flywheel should still be spinning at INIT", hardware.flywheel.getRPM() > 0);
+        assertOutputsNeutral();
     }
 
     @Test(timeout = 35000)

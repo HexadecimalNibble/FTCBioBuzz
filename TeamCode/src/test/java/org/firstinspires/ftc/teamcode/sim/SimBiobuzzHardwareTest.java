@@ -167,6 +167,46 @@ public final class SimBiobuzzHardwareTest {
         assertTrue(hardware.drive.getPosition().x < 39);
     }
 
+    @Test public void stopClearsMotorCommandsWhileTheChassisAndFlywheelCoast() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        driveForward(hardware, Direction.REVERSE);
+        hardware.flywheel.setPower(0.5);
+        hardware.advancePhysics(0.7);
+        MotionVector positionAtStop = hardware.drive.getPosition();
+        double speedAtStop = hardware.drive.getVelocity().x;
+        double rpmAtStop = hardware.flywheel.getRPM();
+        int ticksAtStop = hardware.flywheel.getCurrentPosition();
+        assertTrue(speedAtStop > 10 && rpmAtStop > 1000);
+
+        hardware.resetAt(1_000_000_000L);
+
+        assertEquals(0.0, hardware.get(DcMotorEx.class, "LFMotor").getPower(), 0.0);
+        assertEquals(0.0, hardware.flywheel.getPower(), 0.0);
+        assertEquals(speedAtStop, hardware.drive.getVelocity().x, 1e-9);
+        assertEquals(rpmAtStop, hardware.flywheel.getRPM(), 1e-9);
+
+        hardware.prepareOpModeAt(false, 1_150_000_000L);
+        assertTrue(hardware.drive.getPosition().x > positionAtStop.x + 1.0);
+        assertTrue(hardware.drive.getVelocity().x < speedAtStop);
+        assertTrue(hardware.flywheel.getRPM() > 0 && hardware.flywheel.getRPM() < rpmAtStop);
+        assertTrue(hardware.flywheel.getCurrentPosition() > ticksAtStop);
+    }
+
+    @Test public void longDisabledIntervalSettlesBeforeTheNextInit() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        driveForward(hardware, Direction.REVERSE);
+        hardware.flywheel.setPower(0.5);
+        hardware.advancePhysics(0.7);
+        double xAtStop = hardware.drive.getPosition().x;
+
+        hardware.resetAt(1_000_000_000L);
+        hardware.prepareOpModeAt(false, 120_000_000_000L);
+
+        assertTrue(hardware.drive.getPosition().x > xAtStop + 1.0);
+        assertEquals(0, hardware.drive.getVelocity().magnitude(), 0.0);
+        assertEquals(0, hardware.flywheel.getRPM(), 0.0);
+    }
+
     @Test public void collectingRequiresAStagedBallAndStopDoesNotReloadInventory() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware();
         DigitalChannel sensor = hardware.get(DigitalChannel.class, "IntakeDistanceSensor");

@@ -49,7 +49,8 @@ public final class SimFlywheelTraceTest {
         for (int i = 0; i < 300 && hardware.ballsLoaded() > 1; i++) {
             hardware.advancePhysics(0.01);
         }
-        hardware.reset();
+        hardware.resetAt(1_000_000_000L);
+        hardware.prepareOpModeAt(false, 11_000_000_000L);
         assertEquals("Stage one ball for the paired Control Hub procedure", 1, hardware.ballsLoaded());
         AtomicLong time = new AtomicLong();
         StringWriter csv = new StringWriter();

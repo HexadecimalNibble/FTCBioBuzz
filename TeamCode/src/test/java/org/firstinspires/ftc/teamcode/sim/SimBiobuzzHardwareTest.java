@@ -22,6 +22,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
 import org.firstinspires.ftc.teamcode.robot.Shooter;
 import org.firstinspires.ftc.teamcode.robot.HivePosition;
+import org.firstinspires.ftc.teamcode.BioBuzzConstants;
 import org.junit.Test;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
@@ -373,6 +374,47 @@ public final class SimBiobuzzHardwareTest {
         assertEquals(1, hardware.hitsAt(HivePosition.RedNonAudience));
         assertEquals(0, hardware.hitsAt(HivePosition.RedAudience));
         assertEquals(0, hardware.movingHitsAt(HivePosition.RedNonAudience));
+    }
+
+    @Test public void ballisticShotMustDescendThroughTheCellOpening() {
+        SimBiobuzzHardware onTarget = readyToShoot(0);
+        onTarget.configureBallisticShots(SimBallisticShot.parse("20,61,80,3000,40"));
+        ticksUntilHit(1, onTarget);
+        assertEquals(1, onTarget.hitsAt(HivePosition.RedAudience));
+
+        SimBiobuzzHardware below = readyToShoot(0);
+        below.configureBallisticShots(SimBallisticShot.parse("20,20,130,3000,40"));
+        below.advancePhysics(1.8);
+        assertEquals(3, below.shots);
+        assertEquals(0, below.hitsAt(HivePosition.RedAudience));
+
+        SimBiobuzzHardware above = readyToShoot(0);
+        above.configureBallisticShots(SimBallisticShot.parse("20,70,80,3000,40"));
+        above.advancePhysics(1.8);
+        assertEquals(3, above.shots);
+        assertEquals(0, above.hitsAt(HivePosition.RedAudience));
+
+        SimBiobuzzHardware rising = readyToShoot(0);
+        rising.drive.setPosition(new MotionVector(44.4, 54, 0));
+        rising.configureBallisticShots(SimBallisticShot.parse("20,61,80,3000,40"));
+        rising.advancePhysics(1.8);
+        assertEquals(3, rising.shots);
+        assertEquals("The ball crossed this cell at opening height on the way up", 0,
+                rising.hitsAt(HivePosition.RedAudience));
+    }
+
+    @Test public void ballisticMissLandsOnTheFieldAndCanBeCollected() {
+        SimBiobuzzHardware hardware = readyToShoot(0);
+        hardware.configureBallisticShots(SimBallisticShot.parse("18,0,80,3000,40"));
+        stepUntilShot(1, hardware);
+        hardware.get(Servo.class, "BlockerServo").setPosition(Shooter.BLOCKER_ENGAGED_POSITION);
+        hardware.advancePhysics(0.6);
+        assertEquals(0, hardware.hits);
+        assertEquals(2, hardware.ballsLoaded());
+
+        hardware.drive.setPosition(new MotionVector(38.3 - BioBuzzConstants.INSTANCE.getRobotLength() / 2, 54, 0));
+        hardware.advancePhysics(0.6);
+        assertEquals(3, hardware.ballsLoaded());
     }
 
     @Test public void projectileInFlightDoesNotScoreForTheNextOpMode() {

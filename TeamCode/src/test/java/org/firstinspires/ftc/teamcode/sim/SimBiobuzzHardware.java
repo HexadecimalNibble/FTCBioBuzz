@@ -26,6 +26,8 @@ import com.pedropathing.math.Vector2D;
 import org.firstinspires.ftc.teamcode.robot.HivePosition;
 import org.psilynx.psikit.core.Logger;
 import org.psilynx.psikit.core.wpi.math.Pose2d;
+import org.psilynx.psikit.core.wpi.math.Pose3d;
+import org.psilynx.psikit.core.wpi.math.Rotation3d;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -79,6 +81,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private final List<Projectile> projectiles = new ArrayList<>();
     private final Map<HivePosition, Integer> hiveHits = new EnumMap<>(HivePosition.class);
     private final Map<HivePosition, Integer> movingHiveHits = new EnumMap<>(HivePosition.class);
+    private SimBallisticShot ballisticShot;
     private final List<Vector2D> startingFieldBalls = new ArrayList<>();
     private final List<Vector2D> fieldBalls = new ArrayList<>();
     private final TurretServo leftTurret = new TurretServo();
@@ -254,6 +257,10 @@ final class SimBiobuzzHardware extends SimHardwareMap {
 
     void offerIntakeBall() {
         offeredBalls++;
+    }
+
+    void configureBallisticShots(SimBallisticShot calibration) {
+        ballisticShot = calibration;
     }
 
     void configureFieldBalls(String layout) {
@@ -571,11 +578,14 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         // The turret encoder measures positive angles clockwise relative to the robot.
         double bearing = pose.theta - turretAngle;
         double rpmBeforeShot = flywheel.getRPM();
-        double launchSpeed = PROJECTILE_SPEED * rpmBeforeShot / REFERENCE_SHOT_RPM;
+        double referenceSpeed = ballisticShot == null ? PROJECTILE_SPEED : ballisticShot.referenceSpeed;
+        double referenceRpm = ballisticShot == null ? REFERENCE_SHOT_RPM : ballisticShot.referenceRpm;
+        double launchSpeed = referenceSpeed * (rpmBeforeShot / referenceRpm);
         double vx = velocity.x - velocity.theta * offsetY + launchSpeed * Math.cos(bearing);
         double vy = velocity.y + velocity.theta * offsetX + launchSpeed * Math.sin(bearing);
         boolean moving = Math.hypot(velocity.x, velocity.y) > 1 || Math.abs(velocity.theta) > 0.1;
-        projectiles.add(new Projectile(pose.x + offsetX, pose.y + offsetY, vx, vy, runNumber, moving));
+        SimBallisticShot.Flight flight = ballisticShot == null ? null : ballisticShot.launch(launchSpeed);
+        projectiles.add(new Projectile(pose.x + offsetX, pose.y + offsetY, vx, vy, runNumber, moving, flight));
         if (flywheelShotDropRpm > 0) {
             FlywheelState.setRpm(flywheel, Math.max(0.0, rpmBeforeShot - flywheelShotDropRpm));
         }
@@ -609,32 +619,66 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private void updateProjectiles(double seconds) {
         for (Iterator<Projectile> iterator = projectiles.iterator(); iterator.hasNext();) {
             Projectile ball = iterator.next();
+            double previousAge = ball.age;
             ball.x += ball.vx * seconds;
             ball.y += ball.vy * seconds;
             ball.age += seconds;
-            for (Map.Entry<HivePosition, Vector2D> cell : HIVE_CENTERS.entrySet()) {
-                Vector2D target = cell.getValue();
-                if (Math.hypot(ball.x - target.x(), ball.y - target.y()) <= HIVE_RADIUS) {
-                    if (ball.launchRun == runNumber) {
-                        hits++;
-                        hiveHits.merge(cell.getKey(), 1, Integer::sum);
-                        if (ball.launchedWhileMoving) movingHiveHits.merge(cell.getKey(), 1, Integer::sum);
-                    }
-                    ball.age = 2;
-                    break;
+
+            if (ball.flight == null) {
+                if (recordHit(ball, ball.x, ball.y) || ball.age >= 2) iterator.remove();
+                continue;
+            }
+
+            double openingTime = ball.flight.openingTime;
+            if (previousAge < openingTime && openingTime <= ball.age) {
+                double pastOpening = ball.age - openingTime;
+                if (recordHit(ball, ball.x - ball.vx * pastOpening, ball.y - ball.vy * pastOpening)) {
+                    iterator.remove();
+                    continue;
                 }
             }
-            if (ball.age >= 2) iterator.remove();
+            if (ball.age >= ball.flight.landingTime) {
+                double pastGround = ball.age - ball.flight.landingTime;
+                double x = ball.x - ball.vx * pastGround;
+                double y = ball.y - ball.vy * pastGround;
+                if (insideField(x) && insideField(y)) fieldBalls.add(Vector2D.cartesian(x, y));
+                iterator.remove();
+            } else if (!insideField(ball.x) || !insideField(ball.y)) {
+                iterator.remove();
+            }
         }
+    }
+
+    private boolean recordHit(Projectile ball, double x, double y) {
+        for (Map.Entry<HivePosition, Vector2D> cell : HIVE_CENTERS.entrySet()) {
+            Vector2D target = cell.getValue();
+            if (!(Math.hypot(x - target.x(), y - target.y()) <= HIVE_RADIUS)) continue;
+            if (ball.launchRun == runNumber) {
+                hits++;
+                hiveHits.merge(cell.getKey(), 1, Integer::sum);
+                if (ball.launchedWhileMoving) movingHiveHits.merge(cell.getKey(), 1, Integer::sum);
+            }
+            return true;
+        }
+        return false;
     }
 
     private void logProjectiles() {
         Pose2d[] poses = new Pose2d[projectiles.size()];
+        List<Pose3d> arcs = ballisticShot == null ? null : new ArrayList<>();
         for (int i = 0; i < poses.length; i++) {
             Projectile ball = projectiles.get(i);
-            poses[i] = new MotionVector(ball.x, ball.y, Math.atan2(ball.vy, ball.vx)).toFtcCoords().toWPIPose();
+            Pose2d pose = new MotionVector(ball.x, ball.y, Math.atan2(ball.vy, ball.vx)).toFtcCoords().toWPIPose();
+            poses[i] = pose;
+            if (arcs != null && ball.flight != null) {
+                arcs.add(new Pose3d(pose.getX(), pose.getY(), ball.flight.heightAt(ball.age) * 0.0254,
+                        new Rotation3d(0, 0, pose.getRotation().getRadians())));
+            }
         }
         Logger.recordOutput("Biobuzz/Projectiles (FTC meters)", poses);
+        if (arcs != null) {
+            Logger.recordOutput("Biobuzz/Projectile arcs (FTC meters)", Pose3d.struct, arcs.toArray(new Pose3d[0]));
+        }
     }
 
     private static final class Projectile {
@@ -642,14 +686,17 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         final double vx, vy;
         final long launchRun;
         final boolean launchedWhileMoving;
+        final SimBallisticShot.Flight flight;
 
-        Projectile(double x, double y, double vx, double vy, long launchRun, boolean launchedWhileMoving) {
+        Projectile(double x, double y, double vx, double vy, long launchRun, boolean launchedWhileMoving,
+                   SimBallisticShot.Flight flight) {
             this.x = x;
             this.y = y;
             this.vx = vx;
             this.vy = vy;
             this.launchRun = launchRun;
             this.launchedWhileMoving = launchedWhileMoving;
+            this.flight = flight;
         }
     }
 }

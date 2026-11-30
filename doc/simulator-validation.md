@@ -67,8 +67,7 @@ counter only includes shots launched during Teleop.
 The moving-shot tests require a shot launched while moving to reach the
 selected cell for each alliance. AdvantageScope reports hits per cell.
 The simulator's planar cell centers are fixed independently of the robot's
-aim coordinates. Physical scoring also depends on cell height and which
-side of the HIVE is tipped up. Those effects are outside the planar model.
+aim coordinates. By default, hit detection uses horizontal alignment.
 [FIRST BIOBUZZ arena manual](https://ftc-resources.firstinspires.org/ftc/game/manual-09)
 Simulated balls travel at the slower of the intake and transfer roller
 speeds. This makes spin-up, reversal, and reduced power affect collection and
@@ -187,6 +186,26 @@ current encoder feedback. A zero reference RPM selects fixed-speed lead.
 The native profile uses the fixed reference speed while RPM feedback is
 stale. The desktop moving-shot example uses the model's estimated calibration.
 
+### Test a measured shot trajectory
+
+For the interactive simulator, set `-PsimBallisticShot` to five values from
+the same setup. Use release height in inches, launch elevation in degrees
+above horizontal, horizontal launch speed in inches per second, flywheel RPM
+for that speed, and opening height above the field in inches. This example
+uses synthetic calibration values.
+
+```powershell
+.\gradlew.bat :TeamCode:testDebugUnitTest --tests "*Simulate.driverStation" -PinteractiveSim -PsimMovingShot "-PsimBallisticShot=20,61,80,3000,40"
+```
+
+The simulator counts an entry only if the ball crosses downward through
+the opening height inside the cell's horizontal target. It displays flight
+height in AdvantageScope under `Biobuzz/Projectile arcs (FTC meters)`.
+Missed shots that land in bounds can be collected again. The model uses
+gravity and a fixed launch angle, with a horizontal opening at the
+configured height. Drag, spin, wall rebounds, and HIVE tipping remain
+unmodeled. The recorded entries are geometric checks.
+
 ## Evidence to compare before deploying
 
 Use the same commit, hardware configuration, gains and code profile for paired
@@ -203,6 +222,7 @@ the route, starting pose, alliance, gamepad input and payload consistent.
 | Android Blaze profiles | Run the same scenarios on the Control Hub using each deployed I/O profile. Check the reported backend, stale-data response and same-process restart. |
 
 Set acceptance ranges before testing and base them on field tolerances and
-repeatability. RLOG shots and hits are planar model results. They are not
-physical scoring measurements. Until paired runs exist, the simulator is a
-software regression check and its physical parameters remain estimates.
+repeatability. RLOG shots and hits describe the active simulator model.
+Physical scoring needs paired runs on the field. Until paired runs exist,
+the simulator provides software regression coverage and its physical
+parameters remain estimates.

@@ -71,12 +71,14 @@ public final class Simulate {
     public void driverStation() throws Exception {
         assumeTrue("Enable with -PinteractiveSim", Boolean.getBoolean("biobuzz.interactiveSim"));
         if (Boolean.getBoolean("biobuzz.requireRustProjection")) requireNativeProjection();
-        if (Boolean.getBoolean("biobuzz.simMovingShot")) enableMovingShotScenario();
         String previousClasspath = useTestClasspath();
         try {
             SimConfig config = new SimConfig();
             SimBiobuzzHardware simHardware = new SimBiobuzzHardware();
             simHardware.configureFieldBalls(System.getProperty("biobuzz.simFieldBalls", ""));
+            SimBallisticShot shot = SimBallisticShot.parse(System.getProperty("biobuzz.simBallisticShot", ""));
+            simHardware.configureBallisticShots(shot);
+            if (Boolean.getBoolean("biobuzz.simMovingShot")) enableMovingShotScenario(shot);
             config.simHardwareMap = simHardware;
             config.gamepad1Keybinds = new SimNextOpMode.Keyboard();
             config.field = SeasonField.BIOBUZZ;
@@ -99,9 +101,13 @@ public final class Simulate {
     }
 
     private static void enableMovingShotScenario() {
+        enableMovingShotScenario(null);
+    }
+
+    private static void enableMovingShotScenario(SimBallisticShot shot) {
         Shooter.shootOnMoveEnabled = true;
-        Shooter.projectileHorizontalSpeedInPerSec = SimBiobuzzHardware.PROJECTILE_SPEED;
-        Shooter.projectileReferenceFlywheelRpm = SimBiobuzzHardware.REFERENCE_SHOT_RPM;
+        Shooter.projectileHorizontalSpeedInPerSec = shot == null ? SimBiobuzzHardware.PROJECTILE_SPEED : shot.referenceSpeed;
+        Shooter.projectileReferenceFlywheelRpm = shot == null ? SimBiobuzzHardware.REFERENCE_SHOT_RPM : shot.referenceRpm;
     }
 
     @Test

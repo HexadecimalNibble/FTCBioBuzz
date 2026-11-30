@@ -8,6 +8,9 @@ import com.qualcomm.robotcore.hardware.DcMotorControllerEx;
 import com.qualcomm.robotcore.hardware.DcMotorImplEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.DigitalChannel;
+import com.qualcomm.robotcore.hardware.DigitalChannelController;
+import com.qualcomm.robotcore.hardware.DigitalChannelImpl;
+import com.qualcomm.robotcore.hardware.HardwareDevice;
 import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.ServoController;
@@ -49,6 +52,7 @@ import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 
 import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -106,6 +110,9 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private final ServoChannel blockerServo = new ServoChannel(BLOCKER_CLOSED_POSITION);
     private final ServoControllerEx servoHub;
     private final ServoControllerEx controlHubServos;
+    private final DigitalChannelController intakeDigitalController;
+    private DigitalChannel.Mode intakeDigitalMode = DigitalChannel.Mode.INPUT;
+    private boolean intakeDigitalOutput;
     private long runNumber;
     double turretAngle;
     double physicalBlocker = BLOCKER_CLOSED_POSITION;
@@ -222,10 +229,10 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         register("LTurretServo", continuousServo(servoHub, 5));
         register("TurretServoEncoder1", encoder(3.2633));
         register("TurretServoEncoder2", encoder(3.3));
-        DigitalChannel sensor = mock(DigitalChannel.class, withSettings().stubOnly());
-        when(sensor.getState()).thenAnswer(call -> balls >= CAPACITY);
-        when(sensor.getMode()).thenReturn(DigitalChannel.Mode.INPUT);
-        register("IntakeDistanceSensor", sensor);
+        intakeDigitalController = intakeDigitalController(0);
+        register("IntakeDistanceSensor", new DigitalChannelImpl(intakeDigitalController, 0) {
+            @Override public String getDeviceName() { return "Simulated intake digital input"; }
+        });
 
         drive.setPosition(TELEOP_START);
         balls = CAPACITY;
@@ -248,6 +255,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         // The FTC OpMode manager resets hub configuration before resetting individual SDK devices.
         servoHub.resetDeviceConfigurationForOpMode();
         controlHubServos.resetDeviceConfigurationForOpMode();
+        intakeDigitalController.resetDeviceConfigurationForOpMode();
         for (Servo servo : getAll(Servo.class)) servo.resetDeviceConfigurationForOpMode();
         for (CRServo servo : getAll(CRServo.class)) servo.resetDeviceConfigurationForOpMode();
         pinpoint.allowAutoPlacement(autonomous);
@@ -767,6 +775,37 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             double position = (pulseWidth - limits.usPulseLower) / (limits.usPulseUpper - limits.usPulseLower);
             return Math.max(0, Math.min(1, position));
         }
+    }
+
+    private DigitalChannelController intakeDigitalController(int port) {
+        DigitalChannelController controller = mock(DigitalChannelController.class, withSettings().stubOnly());
+        when(controller.getDigitalChannelMode(port)).thenAnswer(call -> intakeDigitalMode);
+        when(controller.getDigitalChannelState(port)).thenAnswer(call ->
+                intakeDigitalMode == DigitalChannel.Mode.OUTPUT ? intakeDigitalOutput : balls >= CAPACITY);
+        doAnswer(call -> {
+            DigitalChannel.Mode mode = call.getArgument(1);
+            if (intakeDigitalMode == DigitalChannel.Mode.INPUT && mode == DigitalChannel.Mode.OUTPUT) {
+                intakeDigitalOutput = false;
+            }
+            intakeDigitalMode = mode;
+            return null;
+        }).when(controller).setDigitalChannelMode(eq(port), any(DigitalChannel.Mode.class));
+        doAnswer(call -> {
+            DigitalChannelController.Mode mode = call.getArgument(1);
+            controller.setDigitalChannelMode(port, mode.migrate());
+            return null;
+        }).when(controller).setDigitalChannelMode(eq(port), any(DigitalChannelController.Mode.class));
+        doAnswer(call -> {
+            if (intakeDigitalMode == DigitalChannel.Mode.OUTPUT) intakeDigitalOutput = call.getArgument(1);
+            return null;
+        }).when(controller).setDigitalChannelState(eq(port), anyBoolean());
+        doAnswer(call -> {
+            controller.setDigitalChannelMode(port, DigitalChannel.Mode.INPUT);
+            return null;
+        }).when(controller).resetDeviceConfigurationForOpMode();
+        when(controller.getManufacturer()).thenReturn(HardwareDevice.Manufacturer.Lynx);
+        when(controller.getConnectionInfo()).thenReturn("Simulated Control Hub");
+        return controller;
     }
 
     private AnalogInput encoder(double maxVoltage) {

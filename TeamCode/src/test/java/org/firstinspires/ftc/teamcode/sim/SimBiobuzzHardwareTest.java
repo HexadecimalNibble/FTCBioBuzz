@@ -334,6 +334,29 @@ public final class SimBiobuzzHardwareTest {
         assertEquals(-8192, hardware.get(DcMotorEx.class, "LFMotor").getCurrentPosition());
     }
 
+    @Test public void intakeDigitalPortReadsItsOutputUntilTheNextInitRestoresInputMode() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
+        DigitalChannel sensor = hardware.get(DigitalChannel.class, "IntakeDistanceSensor");
+        assertEquals(DigitalChannel.Mode.INPUT, sensor.getMode());
+        assertTrue(sensor.getState());
+        sensor.setState(false);
+        assertTrue("Writing to an input must not change the sensed level", sensor.getState());
+
+        sensor.setMode(DigitalChannel.Mode.OUTPUT);
+        assertEquals(DigitalChannel.Mode.OUTPUT, sensor.getMode());
+        assertFalse("A newly configured output starts low", sensor.getState());
+        sensor.setState(true);
+        sensor.setMode(DigitalChannel.Mode.OUTPUT);
+        assertTrue("Reapplying output mode must preserve the output bit", sensor.getState());
+        sensor.setState(false);
+
+        hardware.prepareOpModeAt(false, 1_000_000_000L);
+        assertEquals(DigitalChannel.Mode.INPUT, sensor.getMode());
+        assertTrue("The full intake should again be visible to user INIT", sensor.getState());
+        sensor.setMode(DigitalChannel.Mode.OUTPUT);
+        assertFalse(sensor.getState());
+    }
+
     @Test public void collectingRequiresAStagedBallAndStopDoesNotReloadInventory() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware();
         DigitalChannel sensor = hardware.get(DigitalChannel.class, "IntakeDistanceSensor");

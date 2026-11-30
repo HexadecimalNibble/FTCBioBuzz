@@ -119,6 +119,10 @@ passages. `STOP_AND_RESET_ENCODER` zeros the reading and removes drive
 effort while subsequent passages continue to count. The drivetrain
 controller model covers open-loop drive and encoder reset. The transfer
 counter model provides position, and chassis feedback comes from Pinpoint.
+The intake sensor uses the FTC digital-channel wrapper. In INPUT mode it
+reads the simulated full-magazine signal. OUTPUT mode starts low and returns
+the output bit, and user OpMode INIT restores INPUT mode.
+[FTC SDK 12.0.0 hardware sources](https://repo.maven.apache.org/maven2/org/firstinspires/ftc/Hardware/12.0.0/Hardware-12.0.0-sources.jar)
 Automatic collection and shooting stop both rollers and close the blocker
 when the intake or transfer reports overcurrent after the 250 ms startup
 grace period. The simulator tests a stalled transfer through the configured

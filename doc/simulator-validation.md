@@ -188,6 +188,32 @@ stale. The desktop moving-shot example uses the model's estimated calibration.
 
 ### Test a measured shot trajectory
 
+Film a stationary shot from the side with a length reference in the plane
+of flight. Record the ball center in inches forward and above the field.
+Use elapsed time from release, and keep only unobstructed frames before
+impact. Save at least six samples under these CSV columns:
+
+```csv
+time_seconds,forward_inches,height_inches
+```
+
+The fitter estimates release height, speed, and angle using the simulator's
+gravity model. With `--check`, it compares those estimates against a
+different filmed shot at the same measured RPM and launcher setting. The
+second video can use a different horizontal origin. Without `--check`, the
+last third of the frames are withheld for validation. Use position error
+limits that reflect the video measurement and the clearance at the cell.
+
+```powershell
+python tools\fit-ballistic-shot.py shot.csv --check repeat.csv --rpm 3000 --opening-height 40 --max-rmse 1 --max-error 2
+```
+
+The values above are examples. If the fit passes both error limits, the
+tool prints the simulator setting and the predicted descending crossing,
+if the ball reaches the opening height. The report identifies crossings
+outside the validation time range. Check the fit on separate shots
+before applying it to driving or a wider range of flywheel speeds.
+
 For the interactive simulator, set `-PsimBallisticShot` to five values from
 the same setup. Use release height in inches, launch elevation in degrees
 above horizontal, horizontal launch speed in inches per second, flywheel RPM

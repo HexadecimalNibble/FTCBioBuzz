@@ -219,6 +219,27 @@ public final class Simulate {
         verifyMovingShot(true);
     }
 
+    @Test public void stopAdvancesTheLastPoweredIntervalBeforeClearingOutputs() {
+        AtomicLong time = new AtomicLong(1_000_000_000L);
+        hardware = new SimBiobuzzHardware(13, 0, time::get);
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        mode.robot.getShooter().getShooterMotor1().setThrottle(0.5);
+        hardware.advancePhysics(2);
+        mode.gamepad1.left_stick_y = -0.5f;
+        mode.gamepad2.cross = true;
+        mode.loop();
+        assertTrue(hardware.transfer.getPower() > 0);
+        assertTrue(Math.abs(driveMotorPower("LFMotor")) > 0);
+        assertEquals(0, hardware.movingShots);
+
+        time.addAndGet(500_000_000L);
+        mode.stop();
+
+        assertTrue("A ball should leave before STOP is processed by the OpMode", hardware.movingShots > 0);
+        assertOutputsNeutral();
+    }
+
     private void verifyMovingShot(boolean blue) throws Exception {
         enableMovingShotScenario();
         if (blue) {

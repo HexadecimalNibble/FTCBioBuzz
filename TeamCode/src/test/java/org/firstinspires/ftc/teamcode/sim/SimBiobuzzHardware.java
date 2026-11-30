@@ -84,8 +84,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private static final double DEFAULT_BLOCKER_TRAVEL_SECONDS = 0.08;
 
     private static final double MAX_PHYSICS_STEP_SECONDS = 0.005;
-    private static final double MAX_CATCH_UP_SECONDS = 0.100;
-    private static final double MAX_DISABLED_CATCH_UP_SECONDS = 30.0;
+    private static final double MAX_CATCH_UP_SECONDS = 30.0;
 
     final SimulatedMecanum drive;
     final BiobuzzSimPinpoint pinpoint;
@@ -93,10 +92,11 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     final SimMotor intake;
     final SimMotor transfer;
     private final SimVoltageSensor battery;
+    private final LongSupplier nanoTime;
     private final double flywheelShotDropRpm;
     private final List<Wheel> wheels = new ArrayList<>();
     private final List<Runnable> stopMechanismMotors = new ArrayList<>();
-    private long lastUpdateNanos;
+    private Long lastUpdateNanos;
     private Long disabledSinceNanos;
     private double deltaTime;
     private double droppedPhysicsSeconds;
@@ -142,8 +142,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         this(voltage, flywheelShotDropRpm, System::nanoTime);
     }
 
-    SimBiobuzzHardware(double voltage, double flywheelShotDropRpm, LongSupplier pinpointTime) {
-        this(() -> voltage, flywheelShotDropRpm, pinpointTime);
+    SimBiobuzzHardware(double voltage, double flywheelShotDropRpm, LongSupplier nanoTime) {
+        this(() -> voltage, flywheelShotDropRpm, nanoTime);
     }
 
     static SimBiobuzzHardware withVoltageSource(DoubleSupplier voltage) {
@@ -165,7 +165,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         return Double.parseDouble(System.getProperty("biobuzz.simFlywheelShotDropRpm", "0.0"));
     }
 
-    private SimBiobuzzHardware(DoubleSupplier voltage, double flywheelShotDropRpm, LongSupplier pinpointTime) {
+    private SimBiobuzzHardware(DoubleSupplier voltage, double flywheelShotDropRpm, LongSupplier nanoTime) {
         double firstVoltage = voltage.getAsDouble();
         if (!Double.isFinite(firstVoltage) || firstVoltage <= 0.0) {
             throw new IllegalArgumentException("Simulated battery voltage must be positive and finite");
@@ -174,6 +174,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             throw new IllegalArgumentException("Simulated flywheel shot drop must be nonnegative and finite");
         }
         this.flywheelShotDropRpm = flywheelShotDropRpm;
+        this.nanoTime = nanoTime;
         battery = register("voltageSensor", new SimVoltageSensor() {
             @Override public double getVoltage() { return voltage.getAsDouble(); }
         });
@@ -210,7 +211,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         });
 
         drive = register(new SimulatedMecanum(config));
-        pinpoint = register("pinpoint", new BiobuzzSimPinpoint(drive, pinpointTime));
+        pinpoint = register("pinpoint", new BiobuzzSimPinpoint(drive, nanoTime));
         flywheel = registerMotor("ShooterMotor1", 2, new SimMotor(6000, 28, battery));
         intake = registerMotor("IntakeMotor", 0, new SimMotor(2000, battery));
         transfer = registerMotor("TransferMotor", 1, new SimMotor(2000, battery));
@@ -249,7 +250,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     }
 
     void prepareOpMode(boolean autonomous) {
-        prepareOpModeAt(autonomous, System.nanoTime());
+        prepareOpModeAt(autonomous, nanoTime.getAsLong());
     }
 
     void prepareOpModeAt(boolean autonomous, long now) {
@@ -257,10 +258,10 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             // FTCodeSim stops ticking the hardware between OpModes. Advance only
             // neutral physics before the next OpMode reads its first sensor samples.
             double idleSeconds = Math.max(0, (now - disabledSinceNanos) * 1e-9);
-            advanceDisabledPhysics(Math.min(idleSeconds, MAX_DISABLED_CATCH_UP_SECONDS));
+            advanceDisabledPhysics(Math.min(idleSeconds, MAX_CATCH_UP_SECONDS));
             disabledSinceNanos = null;
-            lastUpdateNanos = now;
         }
+        lastUpdateNanos = now;
         // The FTC OpMode manager resets hub configuration before resetting individual SDK devices.
         servoHub.resetDeviceConfigurationForOpMode();
         controlHubServos.resetDeviceConfigurationForOpMode();
@@ -292,7 +293,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     }
 
     @Override public void reset() {
-        resetAt(System.nanoTime());
+        resetAt(nanoTime.getAsLong());
     }
 
     void resetAt(long now) {
@@ -301,7 +302,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         for (Runnable stop : stopMechanismMotors) stop.run();
         servoHub.pwmDisable();
         controlHubServos.pwmDisable();
-        lastUpdateNanos = 0;
+        lastUpdateNanos = null;
         deltaTime = 0;
         if (disabledSinceNanos == null) disabledSinceNanos = now;
         pinpoint.allowAutoPlacement(false);
@@ -362,11 +363,11 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     }
 
     @Override public void update() {
-        updateAt(System.nanoTime());
+        updateAt(nanoTime.getAsLong());
     }
 
     void updateAt(long now) {
-        double elapsed = lastUpdateNanos == 0 ? 0 : (now - lastUpdateNanos) * 1e-9;
+        double elapsed = lastUpdateNanos == null ? 0 : Math.max(0, (now - lastUpdateNanos) * 1e-9);
         lastUpdateNanos = now;
         deltaTime = Math.min(elapsed, MAX_CATCH_UP_SECONDS);
         droppedPhysicsSeconds += elapsed - deltaTime;

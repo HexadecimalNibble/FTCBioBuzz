@@ -80,6 +80,7 @@ public abstract class SimNextOpMode extends OpMode {
     @Override
     public final void init_loop() {
         try {
+            advancePhysicsBeforeCommands();
             expireStaleControllers();
             hooks.forEach(OpModeHook::beforeDisabled);
             mode.disabledPeriodic();
@@ -93,6 +94,7 @@ public abstract class SimNextOpMode extends OpMode {
     @Override
     public final void start() {
         try {
+            advancePhysicsBeforeCommands();
             expireStaleControllers();
             if (hardwareMap instanceof SimBiobuzzHardware) {
                 ((SimBiobuzzHardware) hardwareMap).pinpoint.allowAutoPlacement(false);
@@ -110,6 +112,7 @@ public abstract class SimNextOpMode extends OpMode {
     @Override
     public final void loop() {
         try {
+            advancePhysicsBeforeCommands();
             expireStaleControllers();
             hooks.forEach(OpModeHook::beforePeriodic);
             Set<Integer> keys = shooterKeys;
@@ -126,6 +129,14 @@ public abstract class SimNextOpMode extends OpMode {
         } catch (RuntimeException | Error e) {
             abort(e);
             throw e;
+        }
+    }
+
+    private void advancePhysicsBeforeCommands() {
+        // FTCodeSim updates the map during each loop's idle time. A busy loop
+        // can leave elapsed time under the old commands before the next callback.
+        if (hardwareMap instanceof SimBiobuzzHardware) {
+            ((SimBiobuzzHardware) hardwareMap).update();
         }
     }
 
@@ -183,9 +194,13 @@ public abstract class SimNextOpMode extends OpMode {
     @Override
     public final void stop() {
         try {
-            if (started) {
-                hooks.forEach(OpModeHook::beforeEnd);
-                mode.end();
+            try {
+                if (!hooks.isEmpty()) advancePhysicsBeforeCommands();
+            } finally {
+                if (started) {
+                    hooks.forEach(OpModeHook::beforeEnd);
+                    mode.end();
+                }
             }
         } finally {
             finishHooks();

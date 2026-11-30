@@ -231,10 +231,31 @@ public final class SimBiobuzzHardwareTest {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware(12.0);
         assertEquals(12.0, hardware.get(VoltageSensor.class, "voltageSensor").getVoltage(), 0);
         driveForward(hardware, Direction.REVERSE);
-        hardware.updateAt(100_000_000);
-        hardware.updateAt(2_100_000_000);
-        assertEquals(0.1, hardware.getDeltaTime(), 1e-9);
-        assertTrue(hardware.drive.getPosition().x < 39);
+        hardware.updateAt(0);
+        hardware.updateAt(120_000_000_000L);
+        assertEquals(30, hardware.getDeltaTime(), 1e-9);
+        assertTrue(Double.isFinite(hardware.drive.getPosition().x));
+    }
+
+    @Test public void delayedHostTickPreservesAMovingShotWithTheSameElapsedTime() {
+        SimBiobuzzHardware regular = readyToShoot(600);
+        SimBiobuzzHardware delayed = readyToShoot(600);
+        long start = 1_000_000_000L;
+        for (SimBiobuzzHardware hardware : new SimBiobuzzHardware[]{regular, delayed}) {
+            driveForward(hardware, Direction.REVERSE);
+            hardware.updateAt(start);
+        }
+
+        for (long elapsed = 5_000_000L; elapsed <= 250_000_000L; elapsed += 5_000_000L) {
+            regular.updateAt(start + elapsed);
+        }
+        delayed.updateAt(start + 250_000_000L);
+
+        assertEquals(1, regular.movingShots);
+        assertEquals("A paused host still has powered rollers and a moving chassis",
+                regular.movingShots, delayed.movingShots);
+        assertEquals(regular.drive.getPosition().x, delayed.drive.getPosition().x, 0.02);
+        assertEquals(regular.flywheel.getRPM(), delayed.flywheel.getRPM(), 1);
     }
 
     @Test public void stopClearsMotorCommandsWhileTheChassisAndFlywheelCoast() {

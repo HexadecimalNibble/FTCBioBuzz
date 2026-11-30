@@ -37,6 +37,10 @@ flywheel spin and encoder counts. The simulator advances the disabled
 interval before the next INIT reads Pinpoint. It uses the modeled zero-power
 behavior and caps catch-up at 30 seconds. Disabled coasting on the hubs still
 needs a measured run.
+Before the next OpMode callback, including STOP, the desktop plant advances
+any elapsed time under the previous commands. It uses steps of at most 5 ms.
+For pauses longer than 30 seconds during an OpMode, AdvantageScope reports
+the excess as `Biobuzz/Dropped physics time (seconds)`.
 STOP also disables PWM on both modeled servo controllers. User OpMode INIT
 restores their default PWM ranges and the SDK servo direction and scaling
 before user code runs. The modeled mechanism poses persist, and Teleop START

@@ -280,8 +280,9 @@ For moving-shot tuning, enter the measured horizontal projectile speed
 and the RPM of that same shot in `projectileHorizontalSpeedInPerSec` and
 `projectileReferenceFlywheelRpm`. The controller scales speed using the
 current encoder feedback. A zero reference RPM selects fixed-speed lead.
-The native profile uses the fixed reference speed while RPM feedback is
-stale. The desktop moving-shot example uses the model's estimated calibration.
+RPM-scaled compensation pauses automatic feed if the native profile has
+stale RPM feedback. The desktop moving-shot example uses the model's
+estimated calibration.
 
 ### Test a measured shot trajectory
 
@@ -328,6 +329,42 @@ Missed shots that land in bounds can be collected again. The model uses
 gravity and a fixed launch angle, with a horizontal opening at the
 configured height. Drag, spin, wall rebounds, and HIVE tipping remain
 unmodeled. The recorded entries are geometric checks.
+
+### Check a separate moving shot
+
+Fit the launcher from stationary footage, then record a separate moving
+shot with the same launcher geometry. Track the ball center in a
+calibrated field frame with two synchronized camera views or another 3D
+measurement system. Use these columns with release at time zero. Keep
+frames on both sides of the downward crossing if visible.
+
+```csv
+time_seconds,field_x_inches,field_y_inches,height_inches
+```
+
+Use the actual flywheel RPM and the turret's field bearing at release.
+Measure the bearing from the launcher, so the ball's tracked trajectory
+remains independent. Use counterclockwise degrees from field +X for the
+bearing, field inches per second for chassis-center velocity, and
+counterclockwise radians per second for chassis turn rate. The pivot
+offset is the measured vector from the chassis center to the turret pivot,
+resolved in field X and Y at release.
+
+```powershell
+python tools\fit-ballistic-shot.py stationary.csv --check-moving moving.csv --rpm 3000 --moving-rpm 3750 --opening-height 40 --max-rmse 1 --max-error 2 --moving-bearing 90 --moving-chassis-velocity 30 -20 2 --moving-pivot-offset -3 4
+```
+
+The example uses synthetic inputs. The stationary fit predicts the moving
+shot without fitting any of its frames. It starts at the measured
+horizontal release point, scales horizontal and vertical launch speed by
+the RPM ratio, and adds chassis translation and the turret pivot's
+velocity from the turn. The report gives 3D position error and compares
+the predicted opening-height crossing with the crossing interpolated
+between filmed frames. The position limits govern whether the tool emits
+a calibration. Compare crossing error against the available cell
+clearance and account for the video frame interval. Repeat with different
+headings, translation directions, turn rates, and RPMs to test the range
+of conditions used on the field.
 
 ## Evidence to compare before deploying
 

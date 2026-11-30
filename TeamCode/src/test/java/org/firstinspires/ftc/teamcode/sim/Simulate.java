@@ -478,6 +478,41 @@ public final class Simulate {
     }
 
     @Test(timeout = 10000)
+    public void cachedControllerFrameCannotKeepDrivingAfterPacketsStop() throws Exception {
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        Gamepad controller = new Gamepad();
+        controller.setTimestamp(1000);
+        controller.left_stick_y = -0.5f;
+        byte[] cached = controller.toByteArray();
+        mode.gamepad1.fromByteArray(cached);
+        mode.loop();
+        assertTrue(Math.abs(driveMotorPower("LFMotor")) > 0);
+
+        Thread.sleep(175);
+        // FTCodeSim deserializes its last packet every loop, even after disconnection.
+        mode.gamepad1.fromByteArray(cached);
+        mode.loop();
+        assertDriveNeutral();
+        mode.gamepad1.fromByteArray(cached);
+        mode.loop();
+        assertDriveNeutral();
+
+        controller.setTimestamp(1001);
+        mode.gamepad1.fromByteArray(controller.toByteArray());
+        mode.loop();
+        assertTrue(Math.abs(driveMotorPower("LFMotor")) > 0);
+
+        byte[] keyboard = new SimNextOpMode.Keyboard().getByteArray(Collections.singleton(Keys.W));
+        mode.gamepad1.fromByteArray(keyboard);
+        mode.loop();
+        Thread.sleep(175);
+        mode.gamepad1.fromByteArray(keyboard);
+        mode.loop();
+        assertTrue("A held keyboard key should still be active", Math.abs(driveMotorPower("LFMotor")) > 0);
+    }
+
+    @Test(timeout = 10000)
     public void teleopCanDriveToAndCollectAnEjectedBall() throws Exception {
         startMode(new SimNextOpMode.TeleopMode());
         mode.start();

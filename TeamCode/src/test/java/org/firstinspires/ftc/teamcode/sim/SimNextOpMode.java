@@ -5,6 +5,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.OpModeManagerImpl;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.Gamepad;
 import dev.nextftc.hardware.RobotController;
 import dev.nextftc.hardware.actuators.NextMotor;
 import dev.nextftc.robot.opmode.NextOpMode;
@@ -39,6 +40,8 @@ public abstract class SimNextOpMode extends OpMode {
     BiobuzzRobot robot;
     NextOpMode mode;
     private List<OpModeHook> hooks = Collections.emptyList();
+    private ControllerInput driverInput;
+    private ControllerInput shooterInput;
     private boolean started;
     private boolean supplyKeyHeld;
 
@@ -57,6 +60,8 @@ public abstract class SimNextOpMode extends OpMode {
         // The event loop callback stores the FTC context, which NextFTC requires to be non-null.
         RobotController.INSTANCE.onCreateEventLoop(mock(android.content.Context.class), eventLoop);
         shooterKeys = Collections.emptySet();
+        driverInput = new ControllerInput();
+        shooterInput = new ControllerInput();
         bind(gamepad1, gamepad2, new DriverTelemetry(telemetry), hardwareMap);
         try {
             robot = new BiobuzzRobot();
@@ -75,6 +80,7 @@ public abstract class SimNextOpMode extends OpMode {
     @Override
     public final void init_loop() {
         try {
+            expireStaleControllers();
             hooks.forEach(OpModeHook::beforeDisabled);
             mode.disabledPeriodic();
             hooks.forEach(OpModeHook::afterDisabled);
@@ -87,6 +93,7 @@ public abstract class SimNextOpMode extends OpMode {
     @Override
     public final void start() {
         try {
+            expireStaleControllers();
             if (hardwareMap instanceof SimBiobuzzHardware) {
                 ((SimBiobuzzHardware) hardwareMap).pinpoint.allowAutoPlacement(false);
             }
@@ -103,6 +110,7 @@ public abstract class SimNextOpMode extends OpMode {
     @Override
     public final void loop() {
         try {
+            expireStaleControllers();
             hooks.forEach(OpModeHook::beforePeriodic);
             Set<Integer> keys = shooterKeys;
             boolean supplyPressed = keys.contains(Keys.B);
@@ -118,6 +126,30 @@ public abstract class SimNextOpMode extends OpMode {
         } catch (RuntimeException | Error e) {
             abort(e);
             throw e;
+        }
+    }
+
+    private void expireStaleControllers() {
+        long now = System.nanoTime();
+        driverInput.expire(gamepad1, now);
+        shooterInput.expire(gamepad2, now);
+    }
+
+    private static final class ControllerInput {
+        // The Driver Station sends connected controllers every 25 ms.
+        private static final long STALE_FRAME_NS = 150_000_000L;
+        private long lastTimestamp;
+        private long lastFrameAt;
+
+        void expire(Gamepad gamepad, long now) {
+            long timestamp = gamepad.timestamp;
+            // Keyboard frames have a zero timestamp and only change on key edges.
+            if (timestamp != lastTimestamp) {
+                lastTimestamp = timestamp;
+                lastFrameAt = now;
+            } else if (timestamp != 0 && now - lastFrameAt >= STALE_FRAME_NS) {
+                gamepad.reset();
+            }
         }
     }
 

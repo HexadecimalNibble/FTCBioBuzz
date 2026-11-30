@@ -83,6 +83,10 @@ measured travel time for the interactive or calibration runs. The model
 uses the same speed in both directions.
 When a physics step crosses the gate clearance point, the simulator
 advances the blocked and clear portions separately.
+The simulator also splits a step at the modeled release of each ball.
+The projectile inherits the chassis motion and turret angle at release.
+Any configured flywheel loss starts at release, and the motor and ball
+advance for the rest of that step.
 The transfer counter reports discrete passages through the left-front motor
 port and applies that port's SDK direction to the reported count.
 Automatic collection and shooting stop both rollers and close the blocker

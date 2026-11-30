@@ -52,6 +52,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private static final MotionVector TELEOP_START = new MotionVector(34, 35, 0);
     private static final int CAPACITY = 3;
     static final double REFERENCE_SHOT_RPM = 2300.0;
+    private static final double MIN_LAUNCH_RPM = 1400;
     private static final double TURRET_OFFSET = -28.0 / 25.4;
     private static final double HIVE_RADIUS = 4.0;
     // Nominal planar field targets in Pedro inches. Keep these independent of Shooter's aim settings.
@@ -398,11 +399,54 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     }
 
     private void advancePlant(double seconds, boolean gateOpen) {
-        flywheel.update(seconds);
         intake.update(seconds);
         transfer.update(seconds);
+        double intakeSpeed = intake.getRPM() / intake.getMaxRPM();
+        double transferSpeed = transfer.getRPM() / transfer.getMaxRPM();
+        FeedAction action = feedAction(intakeSpeed, transferSpeed, gateOpen);
+        // A ball can only move through the pair as fast as its slower roller.
+        double feedRate = Math.min(Math.abs(intakeSpeed), Math.abs(transferSpeed));
+        if (action == FeedAction.SHOOT) {
+            advanceShooting(seconds, feedRate);
+            return;
+        }
+
+        advanceBodies(seconds);
+        advanceTransfer(action, seconds * feedRate);
+    }
+
+    private void advanceBodies(double seconds) {
+        flywheel.update(seconds);
         drive.update(seconds);
-        updateMechanisms(seconds, gateOpen);
+        // Both shafts drive one turret. Reverse shaft rotation matches a positive encoder angle.
+        // Equal effort from the two servos preserves the nominal speed of the model.
+        double combinedTurretPower = -(leftTurret.shaftPower + rightTurret.shaftPower) / 2.0;
+        turretAngle += combinedTurretPower * 4.5 * seconds;
+        updateProjectiles(seconds);
+        double travel = blocker - physicalBlocker;
+        double step = blockerRate * seconds;
+        physicalBlocker = Math.abs(travel) <= step ? blocker : physicalBlocker + Math.copySign(step, travel);
+    }
+
+    private void advanceShooting(double seconds, double feedRate) {
+        while (seconds > 0 && balls > 0 && flywheel.getRPM() > MIN_LAUNCH_RPM) {
+            beginTransit(FeedAction.SHOOT);
+            double travelRemaining = Math.max(0, FeedAction.SHOOT.fullSpeedSeconds - fullSpeedFeedSeconds);
+            double timeToRelease = travelRemaining / feedRate;
+            double step = Math.min(seconds, timeToRelease);
+            advanceBodies(step);
+            seconds -= step;
+            if (flywheel.getRPM() <= MIN_LAUNCH_RPM) break;
+            if (step < timeToRelease) {
+                fullSpeedFeedSeconds += step * feedRate;
+                break;
+            }
+
+            balls--;
+            fullSpeedFeedSeconds = 0;
+            launch();
+        }
+        if (seconds > 0) advanceBodies(seconds);
     }
 
     private DcMotorImplEx wheel(String name, int mountingSign) {
@@ -498,25 +542,20 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         return encoder;
     }
 
-    private void updateMechanisms(double seconds, boolean gateOpen) {
-        // Both shafts drive one turret. Reverse shaft rotation matches a positive encoder angle.
-        // Equal effort from the two servos preserves the nominal speed of the model.
-        double combinedTurretPower = -(leftTurret.shaftPower + rightTurret.shaftPower) / 2.0;
-        turretAngle += combinedTurretPower * 4.5 * seconds;
-        updateProjectiles(seconds);
-        double travel = blocker - physicalBlocker;
-        double step = blockerRate * seconds;
-        physicalBlocker = Math.abs(travel) <= step ? blocker : physicalBlocker + Math.copySign(step, travel);
-        double intakeSpeed = intake.getRPM() / intake.getMaxRPM();
-        double transferSpeed = transfer.getRPM() / transfer.getMaxRPM();
-        FeedAction action = feedAction(intakeSpeed, transferSpeed, gateOpen);
+    private void beginTransit(FeedAction action) {
+        if (action == transitAction) return;
+        fullSpeedFeedSeconds = 0;
+        transitAction = action;
+    }
+
+    private void advanceTransfer(FeedAction action, double travel) {
         if (action == FeedAction.NONE) return;
-        if (action != transitAction) {
-            fullSpeedFeedSeconds = 0;
-            transitAction = action;
+        if (action == FeedAction.COLLECT && offeredBalls == 0) {
+            captureFieldBall();
+            if (offeredBalls == 0) return;
         }
-        // A ball can only move through the pair as fast as its slower roller.
-        fullSpeedFeedSeconds += seconds * Math.min(Math.abs(intakeSpeed), Math.abs(transferSpeed));
+        beginTransit(action);
+        fullSpeedFeedSeconds += travel;
         if (fullSpeedFeedSeconds < action.fullSpeedSeconds) return;
         fullSpeedFeedSeconds -= action.fullSpeedSeconds;
         if (action == FeedAction.COLLECT) {
@@ -526,11 +565,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             if (offeredBalls == 0 || balls >= CAPACITY) fullSpeedFeedSeconds = 0;
         } else {
             balls--;
-            if (action == FeedAction.SHOOT) launch();
-            if (action == FeedAction.EJECT) {
-                transferEncoderTicks -= 8192 / 3;
-                placeEjectedBall();
-            }
+            transferEncoderTicks -= 8192 / 3;
+            placeEjectedBall();
             if (balls == 0) fullSpeedFeedSeconds = 0;
         }
     }
@@ -557,12 +593,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         }
         if (intakeSpeed < 0 && transferSpeed < 0 && balls > 0) return FeedAction.EJECT;
         if (intakeSpeed <= 0 || transferSpeed <= 0) return FeedAction.NONE;
-        if (gateOpen) {
-            return balls > 0 && flywheel.getRPM() > 1400 ? FeedAction.SHOOT : FeedAction.NONE;
-        }
-        if (balls >= CAPACITY) return FeedAction.NONE;
-        if (offeredBalls == 0) captureFieldBall();
-        return offeredBalls > 0 ? FeedAction.COLLECT : FeedAction.NONE;
+        if (gateOpen) return balls > 0 ? FeedAction.SHOOT : FeedAction.NONE;
+        return balls < CAPACITY ? FeedAction.COLLECT : FeedAction.NONE;
     }
 
     private void captureFieldBall() {

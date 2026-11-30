@@ -518,14 +518,38 @@ public final class SimBiobuzzHardwareTest {
         assertEquals((closed + hardware.blocker) / 2, hardware.physicalBlocker, 1e-9);
     }
 
+    @Test public void ballLoadBeginsRecoveringAtReleaseInsideThePhysicsStep() {
+        SimBiobuzzHardware whole = readyToShoot(600);
+        SimBiobuzzHardware split = readyToShoot(600);
+        for (SimBiobuzzHardware run : new SimBiobuzzHardware[]{whole, split}) {
+            Servo gate = run.get(Servo.class, "BlockerServo");
+            gate.setPosition(Shooter.BLOCKER_ENGAGED_POSITION);
+            run.advancePhysics(6.0); // Settle both rollers so only release timing affects the comparison.
+            gate.setPosition(Shooter.BLOCKER_RETRACTED_POSITION);
+            driveForward(run, Direction.REVERSE);
+            run.advancePhysics(0.235);
+            assertEquals(0, run.shots);
+        }
+
+        whole.advancePhysics(0.005);
+        split.advancePhysics(0.004);
+        assertEquals(1, split.movingShots);
+        split.advancePhysics(0.001);
+        assertEquals(1, whole.movingShots);
+        assertEquals(split.flywheel.getRPM(), whole.flywheel.getRPM(), 1e-6);
+        assertEquals(split.flywheel.getRawRevolutions(), whole.flywheel.getRawRevolutions(), 1e-9);
+    }
+
     @Test public void ballLoadReducesEncoderSpeedAndCarriesIntoTheNextShot() {
         SimBiobuzzHardware unloaded = readyToShoot(0);
         SimBiobuzzHardware loaded = readyToShoot(600);
         stepUntilShot(1, unloaded, loaded);
 
         DcMotorEx motor = loaded.get(DcMotorEx.class, "ShooterMotor1");
-        assertEquals(600, unloaded.flywheel.getRPM() - loaded.flywheel.getRPM(), 1e-6);
-        assertEquals(unloaded.flywheel.getRawRevolutions(), loaded.flywheel.getRawRevolutions(), 1e-9);
+        double remainingLoss = unloaded.flywheel.getRPM() - loaded.flywheel.getRPM();
+        assertTrue("At most one physics step of recovery has elapsed", remainingLoss > 588 && remainingLoss <= 600);
+        double revolutionsLost = unloaded.flywheel.getRawRevolutions() - loaded.flywheel.getRawRevolutions();
+        assertTrue(revolutionsLost >= 0 && revolutionsLost < 600 * 0.005 / 60);
         assertEquals(loaded.flywheel.getRPM(), motor.getVelocity() * 60 / Shooter.FLYWHEEL_ENCODER_TICKS_PER_REV, 1e-6);
         assertTrue("The slower shaft must draw more current at the same command",
                 motor.getCurrent(CurrentUnit.AMPS) > unloaded.flywheel.getCurrent(CurrentUnit.AMPS));
@@ -545,9 +569,11 @@ public final class SimBiobuzzHardwareTest {
     @Test public void largeBallLoadCanStopTheFlywheelWithoutReversingIt() {
         SimBiobuzzHardware hardware = readyToShoot(5000);
         stepUntilShot(1, hardware);
-        assertEquals(0, hardware.flywheel.getRPM(), 0);
+        double rpmAfterStep = hardware.flywheel.getRPM();
+        assertTrue("The stalled motor can only recover for the rest of the 5 ms step",
+                rpmAfterStep >= 0 && rpmAfterStep < 75);
         hardware.advancePhysics(0.005);
-        assertTrue("The shaft should accelerate forward after stalling", hardware.flywheel.getRPM() > 0);
+        assertTrue("The shaft should accelerate forward after stalling", hardware.flywheel.getRPM() > rpmAfterStep);
         assertEquals(1, hardware.shots);
     }
 

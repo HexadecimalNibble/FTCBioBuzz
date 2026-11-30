@@ -22,13 +22,16 @@ class CompareDriveTracesTest(unittest.TestCase):
 
     def write_trace(self, path, *, motion="Turn (+yaw)", unit="rad/s", volts=12.3,
                     brake_error=0, complete=True, brake_delay=0, zero_power_phase="braking",
-                    loaded=False, feed_error=0, powered_drop=0, brake_volts=None):
+                    loaded=False, feed_error=0, powered_drop=0, brake_volts=None, powered_probe=None):
         with path.open("w", newline="", encoding="utf-8") as output:
             writer = csv.writer(output)
             writer.writerow(SAMPLE_COLUMNS)
             for index in range(151):
                 t = index / 100
                 writer.writerow(["sample", t, motion, "powered", t, 1.5, 1, t, unit, volts - powered_drop * t])
+            if powered_probe is not None:
+                time, voltage = powered_probe
+                writer.writerow(["sample", time, motion, "powered", time, 1.5, 1, time, unit, voltage])
             phase_start = 1.5
             if loaded:
                 for phase, error in (("feeding", feed_error), ("recovery", 0)):
@@ -101,6 +104,46 @@ class CompareDriveTracesTest(unittest.TestCase):
         self.assertIn("voltage mismatch", result.stderr)
         self.assertEqual(self.compare("--max-voltage-delta", "1.01").returncode, 0)
 
+    def test_equal_mean_supply_can_still_fail_the_peak_voltage_check(self):
+        self.write_trace(self.robot, volts=13, powered_drop=1)
+        self.write_trace(self.sim, volts=12.25, brake_volts=13)
+        result = self.compare()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("peak voltage error 0.750 V", result.stdout)
+        result = self.compare("--max-voltage-error", "0.5")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("powered voltage mismatch", result.stderr)
+        self.assertIn("peak voltage error 0.750 V", result.stderr)
+
+    def test_peak_check_finds_a_sag_between_velocity_grid_points(self):
+        self.write_trace(self.robot, powered_probe=(0.505, 11))
+        self.write_trace(self.sim)
+        result = self.compare("--max-voltage-error", "0.1")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("peak voltage error 1.300 V at 0.505 s", result.stderr)
+
+    def test_conflicting_samples_at_the_same_phase_time_are_rejected(self):
+        self.write_trace(self.robot, powered_probe=(0.5, 11))
+        self.write_trace(self.sim)
+        result = self.compare()
+        self.assertEqual(2, result.returncode)
+        self.assertIn("conflicting powered samples at 0.500000000 s", result.stderr)
+
+    def test_peak_check_uses_samples_before_the_command_switch(self):
+        self.write_trace(self.robot, volts=13, powered_drop=1)
+        self.write_trace(self.sim, volts=13, powered_drop=1)
+        with self.sim.open(newline="", encoding="utf-8") as stream:
+            rows = list(csv.DictReader(stream))
+        before_switch = next(row for row in rows if row["phase"] == "powered" and row["phase_elapsed_seconds"] == "1.5")
+        before_switch["battery_voltage"] = "13"
+        with self.sim.open("w", newline="", encoding="utf-8") as stream:
+            writer = csv.DictWriter(stream, fieldnames=SAMPLE_COLUMNS)
+            writer.writeheader()
+            writer.writerows(rows)
+        result = self.compare("--max-voltage-error", "0")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("peak voltage error 0.000 V", result.stdout)
+
     def test_voltage_export_interpolates_sag_and_aligns_the_brake_command(self):
         self.write_trace(self.robot, volts=13, powered_drop=1, brake_volts=12.8, brake_delay=0.03)
         result = subprocess.run(
@@ -138,6 +181,9 @@ class CompareDriveTracesTest(unittest.TestCase):
         self.assertIn("Legacy inputs cover the powered phase only.", result.stdout)
         self.assertIn("voltage unavailable in legacy data", result.stdout)
         self.assertIn("voltage mismatch", self.compare("--robot-voltage", "11.8").stderr)
+        timed_voltage = self.compare("--robot-voltage", "12.3", "--max-voltage-error", "1")
+        self.assertEqual(2, timed_voltage.returncode)
+        self.assertIn("needs overlapping measured samples", timed_voltage.stderr)
         replay = subprocess.run(
             [sys.executable, str(COMPARATOR), str(self.robot), "--voltage-replay-out", str(self.robot.parent / "voltage.csv")],
             capture_output=True, text=True, check=False,

@@ -20,6 +20,7 @@ class Phase:
     timestamps: list
     velocities: list
     voltages: Optional[list]
+    measured_voltage: bool
 
 
 def read_trace(path, fallback_voltage=None):
@@ -61,7 +62,10 @@ def read_trace(path, fallback_voltage=None):
                 raise ValueError(f"{path}: missing measured battery voltage")
             if voltage is not None and (not math.isfinite(voltage) or voltage <= 0):
                 raise ValueError(f"{path}: invalid battery voltage")
-            phase_samples.setdefault(name, {})[timestamp] = velocity, voltage
+            sample = velocity, voltage, bool(recorded_voltage)
+            samples = phase_samples.setdefault(name, {})
+            if samples.setdefault(timestamp, sample) != sample:
+                raise ValueError(f"{path}: conflicting {name} samples at {timestamp:.9f} s")
 
     if len(motions) != 1:
         raise ValueError(f"{path}: expected samples for one motion")
@@ -92,7 +96,7 @@ def read_trace(path, fallback_voltage=None):
             raise ValueError(f"{path}: incomplete {name} phase")
         if any(b - a > MAX_SAMPLE_GAP for a, b in zip(timestamps, timestamps[1:])):
             raise ValueError(f"{path}: missing more than 120 ms between {name} samples")
-        velocities, voltages = zip(*(samples[time] for time in timestamps))
+        velocities, voltages, measured_voltage = zip(*(samples[time] for time in timestamps))
         if name == "powered" and (power == 0 or not any(velocities)):
             raise ValueError(f"{path}: no powered motion recorded")
         if name in {"feeding", "recovery"} and power != phase_settings["powered"][1]:
@@ -100,7 +104,8 @@ def read_trace(path, fallback_voltage=None):
         if name == zero_power_phase and power != 0:
             raise ValueError(f"{path}: {name} phase has nonzero command power")
         phases[name] = Phase(duration, power, timestamps, velocities,
-                             None if any(voltage is None for voltage in voltages) else voltages)
+                             None if any(voltage is None for voltage in voltages) else voltages,
+                             all(measured_voltage))
     return motion, phases
 
 
@@ -141,6 +146,32 @@ def write_voltage_replay(robot_csv, output):
     print(f"{motion[0]} | {len(points)} voltage points | {elapsed:.3f} s | {path}")
 
 
+def peak_measured_voltage_error(real, sim):
+    if not (real.measured_voltage and sim.measured_voltage):
+        return None
+
+    # Endpoints at the command switch can share a timestamp with the next phase.
+    # Interpolate only through each trace's last sample before that switch.
+    real_end = bisect.bisect_left(real.timestamps, real.duration)
+    sim_end = bisect.bisect_left(sim.timestamps, sim.duration)
+    if real_end < 2 or sim_end < 2:
+        return None
+    start = max(real.timestamps[0], sim.timestamps[0])
+    end = min(real.timestamps[real_end - 1], sim.timestamps[sim_end - 1])
+    if end <= start:
+        return None
+
+    # The difference of two linear interpolants reaches its largest absolute
+    # value at a sample time from either trace, even between the velocity grid points.
+    times = sorted({time for time in (*real.timestamps, *sim.timestamps) if start <= time <= end})
+    differences = (
+        (abs(interpolate(real.timestamps, real.voltages, time)
+             - interpolate(sim.timestamps, sim.voltages, time)), time)
+        for time in times
+    )
+    return max(differences, key=lambda difference: difference[0])
+
+
 def compare(name, real, sim, args):
     if real.power != sim.power or real.duration != sim.duration:
         raise ValueError(f"Robot and simulator must use the same {name} power and duration.")
@@ -157,6 +188,16 @@ def compare(name, real, sim, args):
         supply = f"robot {robot_voltage:.3f} V / sim {sim_voltage:.3f} V"
         if abs(robot_voltage - sim_voltage) > args.max_voltage_delta:
             raise ValueError(f"{name} voltage mismatch ({supply}, limit {args.max_voltage_delta:.3f} V).")
+
+    peak_voltage = peak_measured_voltage_error(real, sim)
+    if peak_voltage is None:
+        if args.max_voltage_error is not None:
+            raise ValueError(f"{name} peak voltage check needs overlapping measured samples before the phase ends.")
+    else:
+        error, peak_time = peak_voltage
+        supply += f" | peak voltage error {error:.3f} V at {peak_time:.3f} s"
+        if args.max_voltage_error is not None and error > args.max_voltage_error:
+            raise ValueError(f"{name} voltage mismatch ({supply}, limit {args.max_voltage_error:.3f} V).")
 
     errors = [interpolate(sim.timestamps, sim.velocities, time) - interpolate(real.timestamps, real.velocities, time)
               for time in times]
@@ -180,6 +221,8 @@ def main():
     parser.add_argument("--max-error", type=float, help="Per-phase peak velocity error in in/s, rad/s, or rpm")
     parser.add_argument("--max-voltage-delta", default=0.25, type=float,
                         help="Maximum difference in mean voltage per phase (default %(default)s V)")
+    parser.add_argument("--max-voltage-error", type=float,
+                        help="Maximum instantaneous difference between measured voltage traces in each phase")
     parser.add_argument("--robot-voltage", type=float, help="Measured supply voltage for older robot CSVs")
     args = parser.parse_args()
     if args.voltage_replay_out:
@@ -192,8 +235,8 @@ def main():
         return 0
     if args.sim_csv is None or args.max_rmse is None or args.max_error is None:
         parser.error("Comparison requires sim_csv, --max-rmse, and --max-error.")
-    for limit in (args.max_rmse, args.max_error, args.max_voltage_delta):
-        if not math.isfinite(limit) or limit < 0:
+    for limit in (args.max_rmse, args.max_error, args.max_voltage_delta, args.max_voltage_error):
+        if limit is not None and (not math.isfinite(limit) or limit < 0):
             parser.error("Error limits must be finite and nonnegative.")
     if args.robot_voltage is not None and (not math.isfinite(args.robot_voltage) or args.robot_voltage <= 0):
         parser.error("Robot voltage must be positive and finite.")

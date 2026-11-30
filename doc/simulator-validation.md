@@ -133,6 +133,14 @@ acceleration CSVs still compare their powered phase. Supply
 `--robot-voltage 12.3` for an older robot trace when its voltage was
 recorded separately.
 
+The report includes the largest instantaneous voltage error and when it
+occurred. With `--max-voltage-error`, exceeding that limit makes the
+traces incompatible. The check uses sample times from both measurements
+within their shared pre-switch interval, including points between the
+10 ms velocity comparisons. The end-of-phase sample is excluded from the
+peak check because the replay can switch supply at that same timestamp.
+Both inputs need timed voltage readings to use this limit.
+
 ### Replay the measured battery supply
 
 Export a voltage profile from a complete Control Hub trace with per-sample voltage.

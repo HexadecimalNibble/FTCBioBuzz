@@ -60,6 +60,10 @@ public final class SimBiobuzzHardwareTest {
             if (type != null) {
                 String name = device.getAttribute("name");
                 assertNotNull(name, hardware.tryGet(type, name));
+                if (type == DcMotorEx.class) {
+                    assertEquals(name, Integer.parseInt(device.getAttribute("port")),
+                            hardware.get(DcMotorEx.class, name).getPortNumber());
+                }
                 checked++;
             }
         }
@@ -284,6 +288,47 @@ public final class SimBiobuzzHardwareTest {
         assertEquals(-forward, counter.getCurrentPosition());
         assertEquals(-forward, ((DcMotorEx) hardware.get("LFMotor")).getCurrentPosition());
         assertEquals(2, hardware.ballsLoaded());
+    }
+
+    @Test public void resettingTheTransferCounterStopsTheLeftFrontWheelAndRebasesTheEncoder() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13);
+        hardware.intake.setPower(-1);
+        hardware.transfer.setPower(-1);
+        hardware.advancePhysics(0.65);
+        assertEquals(2, hardware.ballsLoaded());
+
+        DcMotorEx counter = hardware.get(DcMotorEx.class, "LFMotor");
+        assertTrue(counter.getCurrentPosition() < 0);
+        counter.setPower(1);
+        counter.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+        assertEquals(0, counter.getCurrentPosition());
+        assertEquals(DcMotor.RunMode.STOP_AND_RESET_ENCODER, counter.getMode());
+        counter.setPower(0.7);
+        MotionVector before = hardware.drive.getPosition();
+        hardware.advancePhysics(0.3);
+        assertEquals(before.x, hardware.drive.getPosition().x, 1e-8);
+        assertEquals(before.y, hardware.drive.getPosition().y, 1e-8);
+        assertEquals(before.theta, hardware.drive.getPosition().theta, 1e-8);
+
+        assertEquals(1, hardware.ballsLoaded());
+        assertEquals(-2730, counter.getCurrentPosition());
+        counter.setDirection(Direction.REVERSE);
+        assertEquals(2730, counter.getCurrentPosition());
+        counter.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        assertEquals(2730, counter.getCurrentPosition());
+        assertEquals(-0.7, counter.getPower(), 0);
+        hardware.advancePhysics(0.25);
+        assertTrue("The restored wheel command should move the chassis",
+                hardware.drive.getPosition().x < before.x - 0.01);
+    }
+
+    @Test public void threeCounterPassagesMakeExactlyOneEncoderRevolution() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13);
+        hardware.intake.setPower(-1);
+        hardware.transfer.setPower(-1);
+        hardware.advancePhysics(1.5);
+        assertEquals(0, hardware.ballsLoaded());
+        assertEquals(-8192, hardware.get(DcMotorEx.class, "LFMotor").getCurrentPosition());
     }
 
     @Test public void collectingRequiresAStagedBallAndStopDoesNotReloadInventory() {

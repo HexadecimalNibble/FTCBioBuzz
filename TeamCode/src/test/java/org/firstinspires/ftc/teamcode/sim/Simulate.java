@@ -295,8 +295,8 @@ public final class Simulate {
         mode.loop();
         assertTrue("The test needs powered turret servos", left.getPower() > 0 && right.getPower() > 0);
         assertTrue("The test needs an active transfer", hardware.transfer.getPower() > 0);
-        rejectMechanismStop("ShooterMotor1");
-        rejectMechanismStop("IntakeMotor");
+        rejectMotorStop("ShooterMotor1");
+        rejectMotorStop("IntakeMotor");
 
         IllegalStateException failure = assertThrows(IllegalStateException.class, mode::stop);
         assertEquals(0.0, hardware.transfer.getPower(), 0.0);
@@ -319,8 +319,7 @@ public final class Simulate {
         for (String name : new String[] {"LFMotor", "RFMotor", "LBMotor", "RBMotor"}) {
             assertTrue(name + " needs to be powered for this test", Math.abs(driveMotorPower(name)) > 0);
         }
-        DcMotorEx motor = hardware.get(DcMotorEx.class, "LFMotor");
-        doThrow(new IllegalStateException("LFMotor stop failed")).when(motor).setPower(0.0);
+        rejectMotorStop("LFMotor");
         IllegalStateException failure = assertThrows(IllegalStateException.class, mode::stop);
         for (String name : new String[] {"RFMotor", "LBMotor", "RBMotor"}) {
             assertEquals(name, 0.0, driveMotorPower(name), 0.0);
@@ -332,7 +331,7 @@ public final class Simulate {
         mode = null;
     }
 
-    private void rejectMechanismStop(String name) {
+    private void rejectMotorStop(String name) {
         DcMotorEx motor = hardware.get(DcMotorEx.class, name);
         DcMotorControllerEx controller = (DcMotorControllerEx) motor.getController();
         doThrow(new IllegalStateException(name + " stop failed")).when(controller)

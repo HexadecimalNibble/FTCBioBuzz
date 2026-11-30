@@ -4,7 +4,6 @@ import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.CRServoImplEx;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorControllerEx;
-import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorImplEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.DigitalChannel;
@@ -41,9 +40,9 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.DoubleSupplier;
+import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 
-import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.any;
@@ -108,7 +107,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private FeedAction transitAction = FeedAction.NONE;
     private int offeredBalls;
     private int balls;
-    private int transferEncoderTicks;
+    private int transferCounterPassages;
     int shots;
     int movingShots;
     int hits;
@@ -199,14 +198,11 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         flywheel = registerMotor("ShooterMotor1", 2, new SimMotor(6000, 28, battery));
         intake = registerMotor("IntakeMotor", 0, new SimMotor(2000, battery));
         transfer = registerMotor("TransferMotor", 1, new SimMotor(2000, battery));
-        DcMotorImplEx counter = wheel(config.frontLeftMotorName, -1);
-        wheel(config.frontRightMotorName, 1);
-        wheel(config.backLeftMotorName, -1);
-        wheel(config.backRightMotorName, 1);
-        // The transfer encoder is wired to the left-front motor port. FTC applies
-        // that port's configured direction when returning the encoder position.
-        doAnswer(call -> counter.getDirection() == DcMotorSimple.Direction.REVERSE
-                ? -transferEncoderTicks : transferEncoderTicks).when(counter).getCurrentPosition();
+        // The left-front motor channel reads the transfer encoder, independently of wheel motion.
+        registerWheel(config.frontLeftMotorName, 0, -1, this::transferEncoderPosition);
+        registerWheel(config.backLeftMotorName, 1, -1, () -> 0);
+        registerWheel(config.frontRightMotorName, 2, 1, () -> 0);
+        registerWheel(config.backRightMotorName, 3, 1, () -> 0);
         register("FlowerIntakeServo", servo());
         register("BackLED", servo());
         register("HoodServo", servo());
@@ -459,74 +455,113 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         if (seconds > 0) advanceBodies(seconds);
     }
 
-    private DcMotorImplEx wheel(String name, int mountingSign) {
+    private int transferEncoderPosition() {
+        return (int) Math.round(transferCounterPassages * (8192.0 / 3));
+    }
+
+    private void registerWheel(String name, int port, int mountingSign, IntSupplier encoderPosition) {
         SimDrivetrainMotor physical = get(SimDrivetrainMotor.class, name);
-        Wheel wheel = new Wheel(physical, mountingSign);
-        wheels.add(wheel);
-        DcMotorImplEx controller = motorAdapter(physical);
+        Wheel wheel = new Wheel(physical, mountingSign, encoderPosition);
+        DcMotorControllerEx controller = mock(DcMotorControllerEx.class, withSettings().stubOnly());
         doAnswer(call -> {
-            wheel.direction = call.getArgument(0);
+            wheel.setPower(call.getArgument(1));
             return null;
-        }).when(controller).setDirection(any(DcMotorSimple.Direction.class));
-        doAnswer(call -> wheel.direction).when(controller).getDirection();
-        doAnswer(call -> {
-            wheel.setPower(call.getArgument(0));
-            return null;
-        }).when(controller).setPower(anyDouble());
-        doAnswer(call -> wheel.getPower()).when(controller).getPower();
+        }).when(controller).setMotorPower(eq(port), anyDouble());
+        when(controller.getMotorPower(port)).thenAnswer(call -> wheel.getPower());
         doAnswer(call -> {
             wheel.setEnabled(true);
             return null;
-        }).when(controller).setMotorEnable();
+        }).when(controller).setMotorEnable(port);
         doAnswer(call -> {
             wheel.setEnabled(false);
             return null;
-        }).when(controller).setMotorDisable();
-        doAnswer(call -> wheel.enabled).when(controller).isMotorEnabled();
+        }).when(controller).setMotorDisable(port);
+        when(controller.isMotorEnabled(port)).thenAnswer(call -> wheel.enabled);
         doAnswer(call -> {
-            wheel.setZeroPowerBehavior(call.getArgument(0));
+            wheel.setMode(call.getArgument(1));
             return null;
-        }).when(controller).setZeroPowerBehavior(any(DcMotor.ZeroPowerBehavior.class));
-        doAnswer(call -> wheel.zeroPowerBehavior).when(controller).getZeroPowerBehavior();
-        configurePowerFloat(controller);
-        register(name, controller);
-        return controller;
+        }).when(controller).setMotorMode(eq(port), any(DcMotor.RunMode.class));
+        when(controller.getMotorMode(port)).thenAnswer(call -> wheel.mode);
+        when(controller.getMotorCurrentPosition(port)).thenAnswer(call -> wheel.getEncoderPosition());
+        doAnswer(call -> {
+            wheel.setZeroPowerBehavior(call.getArgument(1));
+            return null;
+        }).when(controller).setMotorZeroPowerBehavior(eq(port), any(DcMotor.ZeroPowerBehavior.class));
+        when(controller.getMotorZeroPowerBehavior(port)).thenAnswer(call -> wheel.zeroPowerBehavior);
+        doAnswer(call -> {
+            wheel.motorType = call.getArgument(1);
+            return null;
+        }).when(controller).setMotorType(eq(port), any(MotorConfigurationType.class));
+        when(controller.getMotorType(port)).thenAnswer(call -> wheel.motorType);
+        when(controller.getManufacturer()).thenReturn(physical.getManufacturer());
+        when(controller.getConnectionInfo()).thenReturn(physical.getConnectionInfo());
+        wheel.sdk = new DcMotorImplEx(controller, port, DcMotorSimple.Direction.FORWARD, wheel.motorType) {
+            @Override public String getDeviceName() { return physical.getDeviceName(); }
+        };
+        wheels.add(wheel);
+        register(name, wheel.sdk);
     }
 
     private static final class Wheel {
         final SimDrivetrainMotor physical;
         final int mountingSign;
+        final IntSupplier encoderPosition;
         final LastKnown<Double> lastPower = new LastKnown<>();
-        DcMotorSimple.Direction direction = DcMotorSimple.Direction.FORWARD;
+        MotorConfigurationType motorType = new MotorConfigurationType();
+        DcMotorImplEx sdk;
+        DcMotor.RunMode mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER;
         DcMotor.ZeroPowerBehavior zeroPowerBehavior = DcMotor.ZeroPowerBehavior.FLOAT;
         boolean enabled = true;
         double commandedPower;
+        int encoderZero;
 
-        Wheel(SimDrivetrainMotor physical, int mountingSign) {
+        Wheel(SimDrivetrainMotor physical, int mountingSign, IntSupplier encoderPosition) {
             this.physical = physical;
             this.mountingSign = mountingSign;
-        }
-
-        int motorSign() {
-            return direction == DcMotorSimple.Direction.REVERSE ? -mountingSign : mountingSign;
+            this.encoderPosition = encoderPosition;
         }
 
         void setPower(double power) {
-            double physicalPower = clipPower(power) * motorSign();
-            if (!lastPower.updateValue(physicalPower)) return;
-            commandedPower = physicalPower;
-            setEnabled(true);
+            double clipped = clipPower(power);
+            if (!lastPower.updateValue(clipped)) return;
+            commandedPower = clipped;
+            if (mode != DcMotor.RunMode.STOP_AND_RESET_ENCODER) setEnabled(true);
         }
 
         double getPower() {
+            if (mode == DcMotor.RunMode.STOP_AND_RESET_ENCODER && lastPower.getValue() == null) {
+                commandedPower = 0;
+            }
             lastPower.updateValue(commandedPower);
-            return commandedPower * motorSign();
+            return commandedPower;
         }
 
         void setEnabled(boolean enabled) {
             this.enabled = enabled;
-            physical.setPower(enabled ? commandedPower : 0);
+            applyPower();
             physical.setZeroPowerBehavior(enabled ? zeroPowerBehavior : DcMotor.ZeroPowerBehavior.FLOAT);
+        }
+
+        void setMode(DcMotor.RunMode next) {
+            if (mode == next) return;
+            if (next == DcMotor.RunMode.STOP_AND_RESET_ENCODER) {
+                encoderZero = encoderPosition.getAsInt();
+                mode = next;
+                lastPower.setValue(commandedPower);
+                applyPower();
+            } else if (next == DcMotor.RunMode.RUN_WITHOUT_ENCODER) {
+                mode = next;
+                setEnabled(true);
+            }
+        }
+
+        int getEncoderPosition() {
+            return encoderPosition.getAsInt() - encoderZero;
+        }
+
+        void applyPower() {
+            physical.setPower(enabled && mode != DcMotor.RunMode.STOP_AND_RESET_ENCODER
+                    ? commandedPower * mountingSign : 0);
         }
 
         void setZeroPowerBehavior(DcMotor.ZeroPowerBehavior behavior) {
@@ -539,7 +574,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             commandedPower = 0;
             lastPower.invalidate();
             physical.setPower(0);
-            direction = DcMotorSimple.Direction.FORWARD;
+            sdk.setDirection(DcMotorSimple.Direction.FORWARD);
         }
     }
 
@@ -624,21 +659,6 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         return Double.isFinite(power) ? Math.max(-1, Math.min(1, power)) : 0;
     }
 
-    private static DcMotorImplEx motorAdapter(DcMotorEx motor) {
-        // NextFTC also looks up motors by name and casts to the concrete SDK class.
-        return mock(DcMotorImplEx.class, withSettings().stubOnly().defaultAnswer(delegatesTo(motor)));
-    }
-
-    private static void configurePowerFloat(DcMotorImplEx adapter) {
-        doAnswer(call -> {
-            adapter.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-            adapter.setPower(0);
-            return null;
-        }).when(adapter).setPowerFloat();
-        doAnswer(call -> adapter.getZeroPowerBehavior() == DcMotor.ZeroPowerBehavior.FLOAT && adapter.getPower() == 0)
-                .when(adapter).getPowerFloat();
-    }
-
     private ServoImplEx servo() {
         ServoImplEx servo = mock(ServoImplEx.class, withSettings().stubOnly());
         when(servo.getPwmRange()).thenReturn(PwmControl.PwmRange.defaultRange);
@@ -700,11 +720,11 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         if (action == FeedAction.COLLECT) {
             offeredBalls--;
             balls++;
-            transferEncoderTicks += 8192 / 3;
+            transferCounterPassages++;
             if (offeredBalls == 0 || balls >= CAPACITY) fullSpeedFeedSeconds = 0;
         } else {
             balls--;
-            transferEncoderTicks -= 8192 / 3;
+            transferCounterPassages--;
             placeEjectedBall();
             if (balls == 0) fullSpeedFeedSeconds = 0;
         }

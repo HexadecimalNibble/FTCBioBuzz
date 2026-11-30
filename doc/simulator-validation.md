@@ -99,8 +99,13 @@ roller travel rate and splits the step at that moment.
 The projectile inherits the chassis motion and turret angle at release.
 Any configured flywheel loss starts at release, and the motor and ball
 advance for the rest of that step.
-The transfer counter reports discrete passages through the left-front motor
-port and applies that port's SDK direction to the reported count.
+The drive motors use the FTC SDK wrapper for direction and open-loop
+commands. The left-front port reads the transfer counter independently of
+wheel motion. It reports discrete passages with 8192 ticks per three
+passages. `STOP_AND_RESET_ENCODER` zeros the reading and removes drive
+effort while subsequent passages continue to count. The drivetrain
+controller model covers open-loop drive and encoder reset. The transfer
+counter model provides position, and chassis feedback comes from Pinpoint.
 Automatic collection and shooting stop both rollers and close the blocker
 when the intake or transfer reports overcurrent after the 250 ms startup
 grace period. The simulator tests a stalled transfer through the configured

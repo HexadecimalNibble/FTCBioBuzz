@@ -614,6 +614,49 @@ public final class SimBiobuzzHardwareTest {
         assertEquals(1, hardware.shots);
     }
 
+    @Test public void rollerDirectionChangeAffectsReadingsBeforeItAffectsTheShaft() {
+        SimBiobuzzHardware hardware = readyToShoot(0);
+        DcMotorEx motor = hardware.get(DcMotorEx.class, "TransferMotor");
+        int encoder = motor.getCurrentPosition();
+        double velocity = motor.getVelocity();
+        double radiansPerSecond = motor.getVelocity(AngleUnit.RADIANS);
+        motor.setDirection(Direction.REVERSE);
+
+        assertEquals("Changing direction alone must leave the previous controller command active",
+                1, hardware.transfer.getAppliedPower(), 0);
+        assertEquals(-1, motor.getPower(), 0);
+        assertEquals(-encoder, motor.getCurrentPosition());
+        assertEquals(-velocity, motor.getVelocity(), 0);
+        assertEquals(-radiansPerSecond, motor.getVelocity(AngleUnit.RADIANS), 0);
+        stepUntilShot(1, hardware);
+
+        motor.setPower(1);
+        assertEquals("The next power write should use the new direction",
+                -1, hardware.transfer.getAppliedPower(), 0);
+        hardware.reset();
+        assertEquals(Direction.FORWARD, motor.getDirection());
+        assertEquals(0, motor.getPower(), 0);
+    }
+
+    @Test public void changingDirectionDoesNotMoveAnExistingPositionTarget() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13);
+        DcMotorEx motor = hardware.get(DcMotorEx.class, "TransferMotor");
+        motor.setDirection(Direction.REVERSE);
+        motor.setTargetPosition(120);
+        motor.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        motor.setPower(-0.5);
+        assertEquals("Position control uses the magnitude of the power command", 0.5, motor.getPower(), 0);
+        assertEquals(-120, hardware.transfer.getTargetPosition());
+        hardware.advancePhysics(0.2);
+        assertTrue(motor.getCurrentPosition() > 0);
+
+        motor.setDirection(Direction.FORWARD);
+        assertEquals("The reported target uses the new reference direction", -120, motor.getTargetPosition());
+        hardware.advancePhysics(0.2);
+        assertTrue("The shaft still travels toward the controller's original target",
+                hardware.transfer.getRawRevolutions() < 0);
+    }
+
     @Test public void disabledRollerPausesFeedWhileItsShaftCoasts() {
         for (String name : new String[] {"IntakeMotor", "TransferMotor"}) {
             SimBiobuzzHardware hardware = readyToShoot(0);

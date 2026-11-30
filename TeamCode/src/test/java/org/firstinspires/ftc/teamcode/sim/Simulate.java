@@ -4,6 +4,7 @@ import com.pedropathing.ivy.Scheduler;
 import com.pedropathing.math.Pose;
 import com.pedropathing.math.Velocity;
 import com.qualcomm.robotcore.hardware.CRServo;
+import com.qualcomm.robotcore.hardware.DcMotorControllerEx;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Gamepad;
 import org.codeblooded.ftcodesim.ascope.SeasonField;
@@ -38,6 +39,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
+import static org.mockito.ArgumentMatchers.doubleThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 
 public final class Simulate {
@@ -292,8 +295,8 @@ public final class Simulate {
         mode.loop();
         assertTrue("The test needs powered turret servos", left.getPower() > 0 && right.getPower() > 0);
         assertTrue("The test needs an active transfer", hardware.transfer.getPower() > 0);
-        rejectZeroPower("ShooterMotor1");
-        rejectZeroPower("IntakeMotor");
+        rejectMechanismStop("ShooterMotor1");
+        rejectMechanismStop("IntakeMotor");
 
         IllegalStateException failure = assertThrows(IllegalStateException.class, mode::stop);
         assertEquals(0.0, hardware.transfer.getPower(), 0.0);
@@ -316,7 +319,8 @@ public final class Simulate {
         for (String name : new String[] {"LFMotor", "RFMotor", "LBMotor", "RBMotor"}) {
             assertTrue(name + " needs to be powered for this test", Math.abs(driveMotorPower(name)) > 0);
         }
-        rejectZeroPower("LFMotor");
+        DcMotorEx motor = hardware.get(DcMotorEx.class, "LFMotor");
+        doThrow(new IllegalStateException("LFMotor stop failed")).when(motor).setPower(0.0);
         IllegalStateException failure = assertThrows(IllegalStateException.class, mode::stop);
         for (String name : new String[] {"RFMotor", "LBMotor", "RBMotor"}) {
             assertEquals(name, 0.0, driveMotorPower(name), 0.0);
@@ -328,9 +332,11 @@ public final class Simulate {
         mode = null;
     }
 
-    private void rejectZeroPower(String name) {
-        DcMotorEx motor = (DcMotorEx) hardware.get(name);
-        doThrow(new IllegalStateException(name + " stop failed")).when(motor).setPower(0.0);
+    private void rejectMechanismStop(String name) {
+        DcMotorEx motor = hardware.get(DcMotorEx.class, name);
+        DcMotorControllerEx controller = (DcMotorControllerEx) motor.getController();
+        doThrow(new IllegalStateException(name + " stop failed")).when(controller)
+                .setMotorPower(eq(motor.getPortNumber()), doubleThat(power -> power == 0));
     }
 
     @Test(timeout = 10000)

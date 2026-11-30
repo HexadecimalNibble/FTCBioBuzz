@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.sim;
 
 import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Servo;
 import org.firstinspires.ftc.teamcode.robot.FlywheelCharacterization;
 import org.firstinspires.ftc.teamcode.robot.Shooter;
@@ -24,7 +25,7 @@ public final class SimFlywheelTraceTest {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware();
         AtomicLong time = new AtomicLong();
         StringWriter csv = new StringWriter();
-        assertTrue(FlywheelCharacterization.record(hardware.flywheel, hardware::getVoltage,
+        assertTrue(FlywheelCharacterization.record(flywheelMotor(hardware), hardware::getVoltage,
                 time::get, () -> true, () -> advance(hardware, time), csv));
         String[] lines = csv.toString().split("\n");
         String[] lastPowered = lines[151].split(",");
@@ -49,7 +50,7 @@ public final class SimFlywheelTraceTest {
         AtomicLong time = new AtomicLong();
         StringWriter csv = new StringWriter();
         FlywheelCharacterization.LoadedFeed feed = loadedFeed(hardware, time);
-        assertTrue(FlywheelCharacterization.record(hardware.flywheel, hardware::getVoltage, time::get,
+        assertTrue(FlywheelCharacterization.record(flywheelMotor(hardware), hardware::getVoltage, time::get,
                 () -> true, () -> advance(hardware, time), csv, feed));
 
         assertEquals(1, hardware.shots);
@@ -66,7 +67,7 @@ public final class SimFlywheelTraceTest {
         AtomicLong time = new AtomicLong();
         StringWriter csv = new StringWriter();
         FlywheelCharacterization.LoadedFeed feed = loadedFeed(hardware, time);
-        assertFalse(FlywheelCharacterization.record(hardware.flywheel, hardware::getVoltage, time::get,
+        assertFalse(FlywheelCharacterization.record(flywheelMotor(hardware), hardware::getVoltage, time::get,
                 () -> true, () -> advance(hardware, time), csv, feed));
         assertEquals(1_750_000_000L, time.get());
         assertFalse(csv.toString().contains(",recovery,"));
@@ -77,7 +78,7 @@ public final class SimFlywheelTraceTest {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware();
         AtomicLong time = new AtomicLong();
         FlywheelCharacterization.LoadedFeed feed = loadedFeed(hardware, time);
-        assertFalse(FlywheelCharacterization.record(hardware.flywheel, hardware::getVoltage, time::get,
+        assertFalse(FlywheelCharacterization.record(flywheelMotor(hardware), hardware::getVoltage, time::get,
                 () -> time.get() < 1_600_000_000L, () -> {
                     if (time.get() >= 1_500_000_000L) {
                         assertEquals(Shooter.BLOCKER_RETRACTED_POSITION, hardware.blocker, 0.0);
@@ -90,10 +91,11 @@ public final class SimFlywheelTraceTest {
 
     @Test public void stopDuringSpinUpClearsFlywheelPower() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware();
-        hardware.flywheel.setMode(DcMotor.RunMode.RUN_TO_POSITION);
-        hardware.flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        DcMotorEx motor = flywheelMotor(hardware);
+        motor.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+        motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         AtomicLong time = new AtomicLong();
-        assertFalse(FlywheelCharacterization.record(hardware.flywheel, hardware::getVoltage, time::get,
+        assertFalse(FlywheelCharacterization.record(motor, hardware::getVoltage, time::get,
                 () -> time.get() < 100_000_000L, () -> {
                     assertEquals(FlywheelCharacterization.POWER, hardware.flywheel.getPower(), 0.0);
                     advance(hardware, time);
@@ -119,8 +121,13 @@ public final class SimFlywheelTraceTest {
     }
 
     private static FlywheelCharacterization.LoadedFeed loadedFeed(SimBiobuzzHardware hardware, AtomicLong time) {
-        return new FlywheelCharacterization.LoadedFeed(hardware.intake, hardware.transfer,
+        return new FlywheelCharacterization.LoadedFeed(
+                hardware.get(DcMotorEx.class, "IntakeMotor"), hardware.get(DcMotorEx.class, "TransferMotor"),
                 hardware.get(Servo.class, "BlockerServo"), time::get);
+    }
+
+    private static DcMotorEx flywheelMotor(SimBiobuzzHardware hardware) {
+        return hardware.get(DcMotorEx.class, "ShooterMotor1");
     }
 
     private static void assertFeedStopped(SimBiobuzzHardware hardware) {
@@ -142,7 +149,7 @@ public final class SimFlywheelTraceTest {
                 feed = loadedFeed(hardware, time);
             }
             csv = new StringWriter();
-            assertTrue(FlywheelCharacterization.record(hardware.flywheel, hardware::getVoltage,
+            assertTrue(FlywheelCharacterization.record(flywheelMotor(hardware), hardware::getVoltage,
                     time::get, () -> true, () -> advance(hardware, time), csv, feed));
         }
         Path output = Paths.get(System.getProperty("biobuzz.driveTraceDirectory"));

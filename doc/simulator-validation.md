@@ -81,6 +81,10 @@ is off, while the shafts can coast. Disabled wheels also coast. The adapter
 keeps the configured command and applies it when the channel is enabled.
 A fresh power update also enables the channel, matching the FTC SDK's
 Lynx power-command path. [FTC SDK 12.0.0 hardware sources](https://repo.maven.apache.org/maven2/org/firstinspires/ftc/Hardware/12.0.0/Hardware-12.0.0-sources.jar)
+The flywheel, intake, and transfer use the FTC `DcMotorImplEx` wrapper in
+simulation. Direction changes update encoder readings immediately. The
+controller keeps its current shaft command and position target until the
+OpMode writes a new command. [FTC SDK 12.0.0 RobotCore sources](https://repo.maven.apache.org/maven2/org/firstinspires/ftc/RobotCore/12.0.0/RobotCore-12.0.0-sources.jar)
 The full-speed transit times and disabled ball behavior still need robot data.
 The blocker takes time to travel between its commanded positions. Feed
 checks use the simulated gate position, and AdvantageScope logs that

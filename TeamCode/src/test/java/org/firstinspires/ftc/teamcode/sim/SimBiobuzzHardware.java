@@ -3,12 +3,14 @@ package org.firstinspires.ftc.teamcode.sim;
 import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.CRServoImplEx;
 import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorControllerEx;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorImplEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.DigitalChannel;
 import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.ServoImplEx;
+import com.qualcomm.robotcore.hardware.configuration.typecontainers.MotorConfigurationType;
 import com.qualcomm.robotcore.util.LastKnown;
 import org.codeblooded.ftcodesim.ascope.SeasonField;
 import org.codeblooded.ftcodesim.ascope.SourceType;
@@ -24,6 +26,8 @@ import org.firstinspires.ftc.teamcode.BioBuzzConstants;
 import com.pedropathing.algorithm.ForesightConfig;
 import com.pedropathing.math.Matrix;
 import com.pedropathing.math.Vector2D;
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 import org.firstinspires.ftc.teamcode.robot.HivePosition;
 import org.psilynx.psikit.core.Logger;
 import org.psilynx.psikit.core.wpi.math.Pose2d;
@@ -41,7 +45,9 @@ import java.util.function.LongSupplier;
 
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -80,6 +86,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private final SimVoltageSensor battery;
     private final double flywheelShotDropRpm;
     private final List<Wheel> wheels = new ArrayList<>();
+    private final List<Runnable> stopMechanismMotors = new ArrayList<>();
     private long lastUpdateNanos;
     private Long disabledSinceNanos;
     private double deltaTime;
@@ -189,9 +196,9 @@ final class SimBiobuzzHardware extends SimHardwareMap {
 
         drive = register(new SimulatedMecanum(config));
         pinpoint = register("pinpoint", new BiobuzzSimPinpoint(drive, pinpointTime));
-        flywheel = registerMotor("ShooterMotor1", new SimMotor(6000, 28, battery));
-        intake = registerMotor("IntakeMotor", new SimMotor(2000, battery));
-        transfer = registerMotor("TransferMotor", new SimMotor(2000, battery));
+        flywheel = registerMotor("ShooterMotor1", 2, new SimMotor(6000, 28, battery));
+        intake = registerMotor("IntakeMotor", 0, new SimMotor(2000, battery));
+        transfer = registerMotor("TransferMotor", 1, new SimMotor(2000, battery));
         DcMotorImplEx counter = wheel(config.frontLeftMotorName, -1);
         wheel(config.frontRightMotorName, 1);
         wheel(config.backLeftMotorName, -1);
@@ -271,20 +278,13 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     void resetAt(long now) {
         // Reset controls without clearing position, momentum, or encoder travel.
         for (Wheel wheel : wheels) wheel.clearCommand();
-        stopMotor(flywheel);
-        stopMotor(intake);
-        stopMotor(transfer);
+        for (Runnable stop : stopMechanismMotors) stop.run();
         leftTurret.reset();
         rightTurret.reset();
         lastUpdateNanos = 0;
         deltaTime = 0;
         if (disabledSinceNanos == null) disabledSinceNanos = now;
         pinpoint.allowAutoPlacement(false);
-    }
-
-    private static void stopMotor(SimMotor motor) {
-        motor.setPower(0.0);
-        motor.setDirection(DcMotorSimple.Direction.FORWARD);
     }
 
     @Override public double getVoltage() { return battery.getVoltage(); }
@@ -543,29 +543,81 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         }
     }
 
-    private SimMotor registerMotor(String name, SimMotor motor) {
-        DcMotorImplEx adapter = motorAdapter(motor);
+    private SimMotor registerMotor(String name, int port, SimMotor motor) {
+        // Keep the FTC direction and encoder conversions on the SDK side of the controller.
+        DcMotorControllerEx controller = mock(DcMotorControllerEx.class, withSettings().stubOnly());
         LastKnown<Double> lastPower = new LastKnown<>();
         doAnswer(call -> {
-            double power = clipPower(call.getArgument(0));
+            double power = clipPower(call.getArgument(1));
             // Lynx sends fresh power commands and then enables the channel. A cached repeat is a no-op.
-            boolean newCommand = lastPower.updateValue(signedPower(motor, power)) || power != motor.getPower();
+            boolean newCommand = lastPower.updateValue(power) || power != motor.getPower();
             motor.setPower(power);
             if (newCommand && motor.getMode() != DcMotor.RunMode.STOP_AND_RESET_ENCODER) motor.setMotorEnable();
             return null;
-        }).when(adapter).setPower(anyDouble());
-        doAnswer(call -> {
+        }).when(controller).setMotorPower(eq(port), anyDouble());
+        when(controller.getMotorPower(port)).thenAnswer(call -> {
             double power = motor.getPower();
-            lastPower.updateValue(signedPower(motor, power));
+            lastPower.updateValue(power);
             return power;
-        }).when(adapter).getPower();
-        configurePowerFloat(adapter);
+        });
+        doAnswer(call -> {
+            motor.setMotorEnable();
+            return null;
+        }).when(controller).setMotorEnable(port);
+        doAnswer(call -> {
+            motor.setMotorDisable();
+            return null;
+        }).when(controller).setMotorDisable(port);
+        when(controller.isMotorEnabled(port)).thenAnswer(call -> motor.isMotorEnabled());
+        doAnswer(call -> {
+            motor.setMode(call.getArgument(1));
+            return null;
+        }).when(controller).setMotorMode(eq(port), any(DcMotor.RunMode.class));
+        when(controller.getMotorMode(port)).thenAnswer(call -> motor.getMode());
+        doAnswer(call -> {
+            motor.setZeroPowerBehavior(call.getArgument(1));
+            return null;
+        }).when(controller).setMotorZeroPowerBehavior(eq(port), any(DcMotor.ZeroPowerBehavior.class));
+        when(controller.getMotorZeroPowerBehavior(port)).thenAnswer(call -> motor.getZeroPowerBehavior());
+        doAnswer(call -> {
+            motor.setTargetPositionTolerance(call.getArgument(2));
+            motor.setTargetPosition(call.getArgument(1));
+            return null;
+        }).when(controller).setMotorTargetPosition(eq(port), anyInt(), anyInt());
+        when(controller.getMotorTargetPosition(port)).thenAnswer(call -> motor.getTargetPosition());
+        when(controller.isBusy(port)).thenAnswer(call -> motor.isBusy());
+        when(controller.getMotorCurrentPosition(port)).thenAnswer(call -> motor.getCurrentPosition());
+        when(controller.getMotorVelocity(port)).thenAnswer(call -> motor.getVelocity());
+        when(controller.getMotorVelocity(eq(port), any(AngleUnit.class)))
+                .thenAnswer(call -> motor.getVelocity(call.getArgument(1)));
+        when(controller.getMotorCurrent(eq(port), any(CurrentUnit.class)))
+                .thenAnswer(call -> motor.getCurrent(call.getArgument(1)));
+        when(controller.getMotorCurrentAlert(eq(port), any(CurrentUnit.class)))
+                .thenAnswer(call -> motor.getCurrentAlert(call.getArgument(1)));
+        doAnswer(call -> {
+            motor.setCurrentAlert(call.getArgument(1), call.getArgument(2));
+            return null;
+        }).when(controller).setMotorCurrentAlert(eq(port), anyDouble(), any(CurrentUnit.class));
+        when(controller.isMotorOverCurrent(port)).thenAnswer(call -> motor.isOverCurrent());
+        doAnswer(call -> {
+            motor.setMotorType(call.getArgument(1));
+            return null;
+        }).when(controller).setMotorType(eq(port), any(MotorConfigurationType.class));
+        when(controller.getMotorType(port)).thenAnswer(call -> motor.getMotorType());
+        when(controller.getManufacturer()).thenReturn(motor.getManufacturer());
+        when(controller.getConnectionInfo()).thenReturn(motor.getConnectionInfo());
+
+        DcMotorImplEx adapter = new DcMotorImplEx(controller, port, DcMotorSimple.Direction.FORWARD,
+                motor.getMotorType()) {
+            @Override public String getDeviceName() { return motor.getDeviceName(); }
+        };
+        stopMechanismMotors.add(() -> {
+            motor.setPower(0);
+            adapter.setDirection(DcMotorSimple.Direction.FORWARD);
+            lastPower.invalidate();
+        });
         register(name, adapter);
         return motor;
-    }
-
-    private static double signedPower(SimMotor motor, double power) {
-        return motor.getDirection() == DcMotorSimple.Direction.REVERSE ? -power : power;
     }
 
     private static double clipPower(double power) {

@@ -22,8 +22,10 @@
 Use the competition OpModes, command scheduler and Pinpoint-backed Pedro
 follower in desktop tests. Exercise both alliances, Auto to Teleop handoff,
 actuator shutdown, autonomous reselection and the moving-shot controller.
-The auto tests check the parked position and heading in both the Pinpoint
-reading and the chassis state. Resetting odometry leaves the chassis in place.
+The auto tests compare Pinpoint and chassis position and heading when the park
+command ends. They also verify that the chassis comes to rest within the
+parking tolerances after STOP for both routes and alliances. Resetting
+odometry leaves the chassis in place.
 Teleop takes the live Pinpoint pose across the transition without recalibrating
 the IMU. The handoff test moves the chassis between Auto STOP and Teleop INIT,
 then checks that Teleop sees that movement.

@@ -547,6 +547,12 @@ public final class Simulate {
         mode.stop();
         hardware.reset();
         mode = null;
+        hardware.advancePhysics(10.0);
+        MotionVector settled = hardware.drive.getPosition();
+        MotionVector velocity = hardware.drive.getVelocity();
+        assertEquals(scenario + " chassis should come to rest", 0.0, velocity.magnitude(), 1e-6);
+        assertEquals(scenario + " chassis should stop turning", 0.0, velocity.theta, 1e-6);
+        assertParked(scenario + " settled chassis", targetX, targetY, targetHeading, settled.x, settled.y, settled.theta);
     }
 
     private static void assertParked(String scenario, double targetX, double targetY, double targetHeading,

@@ -81,6 +81,8 @@ position alongside the command. The default travel time is an estimated
 80 ms from engaged to retracted. Set `-PsimBlockerTravelSeconds` to a
 measured travel time for the interactive or calibration runs. The model
 uses the same speed in both directions.
+When a physics step crosses the gate clearance point, the simulator
+advances the blocked and clear portions separately.
 The transfer counter reports discrete passages through the left-front motor
 port and applies that port's SDK direction to the reported count.
 Automatic collection and shooting stop both rollers and close the blocker

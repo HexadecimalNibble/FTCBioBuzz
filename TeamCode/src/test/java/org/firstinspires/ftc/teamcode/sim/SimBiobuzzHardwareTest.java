@@ -450,6 +450,28 @@ public final class SimBiobuzzHardwareTest {
         assertEquals(2, hardware.ballsLoaded());
     }
 
+    @Test public void feedDoesNotUseTimeBeforeTheGateClearsInsideAPhysicsStep() {
+        SimBiobuzzHardware hardware = readyToShoot(0);
+        // The nominal gate first clears at roughly 46.3 ms.
+        hardware.advancePhysics(0.048);
+        hardware.advancePhysics(0.1885);
+        assertEquals("The gate has been clear for less than one ball's transit", 0, hardware.shots);
+        hardware.advancePhysics(0.004);
+        assertEquals(1, hardware.shots);
+    }
+
+    @Test public void feedKeepsTheClearPortionOfAClosingGateStep() {
+        SimBiobuzzHardware hardware = readyToShoot(0);
+        hardware.advancePhysics(0.205);
+        assertEquals(0, hardware.shots);
+
+        hardware.get(Servo.class, "BlockerServo").setPosition(Shooter.BLOCKER_ENGAGED_POSITION);
+        hardware.advancePhysics(0.035);
+        assertTrue(hardware.physicalBlocker < 0.35);
+        assertEquals("The ball can finish its transit before the gate reaches the clearance point",
+                1, hardware.shots);
+    }
+
     @Test public void brieflyClosingTheBlockerPausesAnInProgressShot() {
         SimBiobuzzHardware hardware = readyToShoot(0);
         Servo gate = hardware.get(Servo.class, "BlockerServo");

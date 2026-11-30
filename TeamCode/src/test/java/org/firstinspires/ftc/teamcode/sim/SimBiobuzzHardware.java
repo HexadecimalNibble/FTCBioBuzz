@@ -383,11 +383,26 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     }
 
     private void advancePhysicsStep(double seconds) {
+        boolean gateOpen = physicalBlocker > BLOCKER_CLEARANCE_POSITION;
+        boolean targetOpen = blocker > BLOCKER_CLEARANCE_POSITION;
+        if (gateOpen != targetOpen) {
+            double timeToCross = Math.abs(physicalBlocker - BLOCKER_CLEARANCE_POSITION) / blockerRate;
+            if (timeToCross <= seconds) {
+                if (timeToCross > 0) advancePlant(timeToCross, gateOpen);
+                physicalBlocker = BLOCKER_CLEARANCE_POSITION;
+                if (seconds > timeToCross) advancePlant(seconds - timeToCross, targetOpen);
+                return;
+            }
+        }
+        advancePlant(seconds, gateOpen);
+    }
+
+    private void advancePlant(double seconds, boolean gateOpen) {
         flywheel.update(seconds);
         intake.update(seconds);
         transfer.update(seconds);
         drive.update(seconds);
-        updateMechanisms(seconds);
+        updateMechanisms(seconds, gateOpen);
     }
 
     private DcMotorImplEx wheel(String name, int mountingSign) {
@@ -483,7 +498,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         return encoder;
     }
 
-    private void updateMechanisms(double seconds) {
+    private void updateMechanisms(double seconds, boolean gateOpen) {
         // Both shafts drive one turret. Reverse shaft rotation matches a positive encoder angle.
         // Equal effort from the two servos preserves the nominal speed of the model.
         double combinedTurretPower = -(leftTurret.shaftPower + rightTurret.shaftPower) / 2.0;
@@ -494,7 +509,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         physicalBlocker = Math.abs(travel) <= step ? blocker : physicalBlocker + Math.copySign(step, travel);
         double intakeSpeed = intake.getRPM() / intake.getMaxRPM();
         double transferSpeed = transfer.getRPM() / transfer.getMaxRPM();
-        FeedAction action = feedAction(intakeSpeed, transferSpeed);
+        FeedAction action = feedAction(intakeSpeed, transferSpeed, gateOpen);
         if (action == FeedAction.NONE) return;
         if (action != transitAction) {
             fullSpeedFeedSeconds = 0;
@@ -536,13 +551,13 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         }
     }
 
-    private FeedAction feedAction(double intakeSpeed, double transferSpeed) {
+    private FeedAction feedAction(double intakeSpeed, double transferSpeed, boolean gateOpen) {
         if (Math.abs(intake.getPower()) <= 0.2 || Math.abs(transfer.getPower()) <= 0.2) {
             return FeedAction.NONE;
         }
         if (intakeSpeed < 0 && transferSpeed < 0 && balls > 0) return FeedAction.EJECT;
         if (intakeSpeed <= 0 || transferSpeed <= 0) return FeedAction.NONE;
-        if (physicalBlocker > BLOCKER_CLEARANCE_POSITION) {
+        if (gateOpen) {
             return balls > 0 && flywheel.getRPM() > 1400 ? FeedAction.SHOOT : FeedAction.NONE;
         }
         if (balls >= CAPACITY) return FeedAction.NONE;

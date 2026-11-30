@@ -81,6 +81,10 @@ The HiveUp tests place a ball at each alliance's garden and require it to be
 in the robot after the autonomous finishes. The front pickup window is an
 estimate. For an interactive run, `-PsimFieldBalls` accepts a semicolon-
 separated list of `x,y` points in Pedro field inches.
+Reverse transfer returns ejected balls to the field, where the intake can
+collect them again across OpModes in the same run. The model places each
+ball at an estimated resting point six inches beyond the intake, clamped
+to the field edges. Rollout distance and wall rebounds need measured data.
 
 The simulator exercises the SDK backend. Android Blaze transactions, actual
 radio input, servo behavior, ball pickup and flywheel load remain physical

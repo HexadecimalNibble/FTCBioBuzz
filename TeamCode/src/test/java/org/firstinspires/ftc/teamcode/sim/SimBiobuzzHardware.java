@@ -54,6 +54,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     // Approximate pickup window around the center of the front intake.
     private static final double INTAKE_HALF_WIDTH_INCHES = 4.5;
     private static final double INTAKE_REACH_INCHES = 2.25;
+    private static final double EJECT_ROLLOUT_INCHES = 6.0;
 
     private static final double MAX_PHYSICS_STEP_SECONDS = 0.005;
     private static final double MAX_CATCH_UP_SECONDS = 0.100;
@@ -451,7 +452,10 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         } else {
             balls--;
             if (action == FeedAction.SHOOT) launch();
-            if (action == FeedAction.EJECT) transferEncoderTicks -= 8192 / 3;
+            if (action == FeedAction.EJECT) {
+                transferEncoderTicks -= 8192 / 3;
+                placeEjectedBall();
+            }
             if (balls == 0) fullSpeedFeedSeconds = 0;
         }
     }
@@ -499,6 +503,19 @@ final class SimBiobuzzHardware extends SimHardwareMap {
                 return;
             }
         }
+    }
+
+    private void placeEjectedBall() {
+        MotionVector pose = drive.getPosition();
+        // Use an estimated resting point beyond the intake mouth.
+        double distance = BioBuzzConstants.INSTANCE.getRobotLength() / 2 + EJECT_ROLLOUT_INCHES;
+        double x = clampToField(pose.x + distance * Math.cos(pose.theta));
+        double y = clampToField(pose.y + distance * Math.sin(pose.theta));
+        fieldBalls.add(Vector2D.cartesian(x, y));
+    }
+
+    private static double clampToField(double coordinate) {
+        return Math.max(0, Math.min(FIELD_SIZE_INCHES, coordinate));
     }
 
     private void logFieldBalls() {

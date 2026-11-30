@@ -478,6 +478,29 @@ public final class Simulate {
     }
 
     @Test(timeout = 10000)
+    public void teleopCanDriveToAndCollectAnEjectedBall() throws Exception {
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        mode.gamepad1.share = true;
+        mode.gamepad1.cross = true;
+        runUntil(() -> hardware.ballsLoaded() == 2, 1500);
+
+        mode.gamepad1.share = false;
+        mode.gamepad1.cross = false;
+        mode.gamepad1.square = true;
+        tick();
+        assertFeedStopped();
+
+        mode.gamepad1.square = false;
+        mode.gamepad1.cross = true;
+        runUntil(() -> hardware.intake.getRPM() > 300 && hardware.transfer.getRPM() > 300, 1500);
+        assertEquals(2, hardware.ballsLoaded());
+
+        mode.gamepad1.left_stick_y = -0.35f;
+        runUntil(() -> hardware.ballsLoaded() == 3, 2500);
+    }
+
+    @Test(timeout = 10000)
     public void stalledTransferStopsIntakeAndAllowsANewRequestAfterClearing() throws Exception {
         startMode(new SimNextOpMode.TeleopMode());
         mode.start();

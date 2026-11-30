@@ -323,6 +323,27 @@ public final class SimBiobuzzHardwareTest {
         assertEquals("The ball should only need the remaining travel", 3, hardware.ballsLoaded());
     }
 
+    @Test public void ejectedBallCanBeRecoveredFromTheFieldAfterRestart() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
+        MotionVector ejectionPose = new MotionVector(34, 35, Math.PI / 2);
+        hardware.drive.setPosition(ejectionPose);
+        hardware.intake.setPower(-1);
+        hardware.transfer.setPower(-1);
+        hardware.advancePhysics(0.65);
+        assertEquals(2, hardware.ballsLoaded());
+
+        hardware.resetAt(1_000_000_000L);
+        hardware.prepareOpModeAt(false, 11_000_000_000L);
+        hardware.intake.setPower(1);
+        hardware.transfer.setPower(1);
+        hardware.advancePhysics(0.7);
+        assertEquals("The ejected ball should come to rest beyond the intake", 2, hardware.ballsLoaded());
+
+        hardware.drive.setPosition(new MotionVector(ejectionPose.x, ejectionPose.y + 6, ejectionPose.theta));
+        hardware.advancePhysics(0.55);
+        assertEquals("Driving the physical intake to the ball should recover it", 3, hardware.ballsLoaded());
+    }
+
     @Test public void fieldBallPickupRequiresThePhysicalIntakeToReachIt() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware();
         hardware.intake.setPower(-1);

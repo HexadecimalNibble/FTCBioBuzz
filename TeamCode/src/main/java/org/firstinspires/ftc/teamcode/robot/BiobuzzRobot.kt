@@ -45,7 +45,8 @@ class BiobuzzRobot : NextRobot {
   }.requiring(intake, transfer)
 
   fun autoShoot(canFeed: () -> Boolean = { true }): Command = command {
-    if (!canFeed()) return@command
+    fun feedAllowed() = canFeed() && shooter.turretFeedbackAllowsFeed()
+    if (!feedAllowed()) return@command
     try {
       shooter.disengageBlocker()
       intake.startIntake()
@@ -53,12 +54,12 @@ class BiobuzzRobot : NextRobot {
       val started = System.nanoTime()
       var overCurrent = false
       waitUntil {
-        if (!canFeed()) return@waitUntil true
+        if (!feedAllowed()) return@waitUntil true
         val elapsed = System.nanoTime() - started
         overCurrent = elapsed >= TRANSPORT_STARTUP_GRACE_NS && transportOverCurrent()
         overCurrent || elapsed >= 1_000_000_000L
       }
-      if (!overCurrent && canFeed()) transfer.setTransferLEDColor(NextRGBIndicator.Color.RED)
+      if (!overCurrent && feedAllowed()) transfer.setTransferLEDColor(NextRGBIndicator.Color.RED)
     } finally {
       stopFeeding()
     }

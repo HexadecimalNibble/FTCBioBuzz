@@ -116,6 +116,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private boolean intakeDigitalOutput;
     private long runNumber;
     double turretAngle;
+    private Double turretEncoderOverrideVolts;
     double physicalBlocker = BLOCKER_CLOSED_POSITION;
     private double blockerRate = (BLOCKER_OPEN_POSITION - BLOCKER_CLOSED_POSITION) / DEFAULT_BLOCKER_TRAVEL_SECONDS;
     private double fullSpeedFeedSeconds;
@@ -230,7 +231,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         register("LTurretServo", continuousServo(servoHub, 5));
         AnalogInputController analogController = mock(AnalogInputController.class, withSettings().stubOnly());
         when(analogController.getMaxAnalogInputVoltage()).thenReturn(3.3);
-        when(analogController.getAnalogInputVoltage(0)).thenAnswer(call -> turretEncoderVoltage(3.2633));
+        when(analogController.getAnalogInputVoltage(0)).thenAnswer(call ->
+                turretEncoderOverrideVolts == null ? turretEncoderVoltage(3.2633) : turretEncoderOverrideVolts);
         when(analogController.getAnalogInputVoltage(1)).thenAnswer(call -> turretEncoderVoltage(3.3));
         when(analogController.getManufacturer()).thenReturn(HardwareDevice.Manufacturer.Lynx);
         when(analogController.getConnectionInfo()).thenReturn("Simulated Control Hub");
@@ -308,6 +310,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     @Override public double getVoltage() { return battery.getVoltage(); }
 
     double blockerCommand() { return blockerServo.outputPosition(); }
+
+    void overrideTurretEncoder(Double volts) { turretEncoderOverrideVolts = volts; }
 
     void offerIntakeBall() {
         offeredBalls++;

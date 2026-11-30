@@ -497,6 +497,74 @@ public final class Simulate {
         assertEquals(target, shooter.getTargetTurretAngle().getBaseUnitMagnitude(), 1e-9);
     }
 
+    @Test(timeout = 10000)
+    public void invalidTurretFeedbackStopsAutomaticFeedAndRequiresANewShootPress() throws Exception {
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        Shooter shooter = mode.robot.getShooter();
+        CRServo left = hardware.get(CRServo.class, "LTurretServo");
+        CRServo right = hardware.get(CRServo.class, "RTurretServo");
+        mode.gamepad2.triangle = true;
+        runUntil(() -> Math.abs(left.getPower()) > 0.05, 1500);
+        mode.gamepad2.triangle = false;
+        mode.gamepad2.cross = true;
+        mode.loop();
+        assertTrue(hardware.intake.getPower() > 0);
+        double lastGoodAngle = shooter.getTotalTurretAngle().getBaseUnitMagnitude();
+
+        hardware.overrideTurretEncoder(3.3);
+        mode.loop();
+        assertFeedStopped();
+        assertEquals(0, left.getPower(), 0);
+        assertEquals(0, right.getPower(), 0);
+        assertEquals(lastGoodAngle, shooter.getTotalTurretAngle().getBaseUnitMagnitude(), 0);
+
+        hardware.overrideTurretEncoder(null);
+        mode.loop();
+        assertFeedStopped();
+        mode.gamepad2.cross = false;
+        mode.loop();
+        mode.gamepad2.cross = true;
+        mode.loop();
+        assertTrue("A fresh press after the encoder recovers should feed", hardware.intake.getPower() > 0);
+    }
+
+    @Test public void nonfiniteTurretSamplesDoNotOverwriteTheAngleReference() {
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        Shooter shooter = mode.robot.getShooter();
+        shooter.updateTurretAngle();
+        hardware.overrideTurretEncoder(Double.NaN);
+        shooter.updateTurretAngle();
+        assertEquals(0, shooter.getTotalTurretAngle().getBaseUnitMagnitude(), 0);
+        hardware.overrideTurretEncoder(null);
+        hardware.turretAngle += 0.03;
+        shooter.updateTurretAngle();
+        assertEquals(0.03, shooter.getTotalTurretAngle().getBaseUnitMagnitude(), 0.003);
+    }
+
+    @Test public void rejectedTurretSampleRestartsTheZeroingWindow() {
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        Shooter shooter = mode.robot.getShooter();
+        CRServo left = hardware.get(CRServo.class, "LTurretServo");
+        shooter.resetTurretAngle();
+        mode.gamepad2.ps = true;
+        mode.gamepad2.right_trigger = 0.5f;
+        mode.loop(); // Requests a 90 degree setpoint after the first calibration reading.
+        mode.loop();
+        hardware.overrideTurretEncoder(Double.NaN);
+        mode.loop();
+        assertEquals(0, left.getPower(), 0);
+
+        hardware.overrideTurretEncoder(null);
+        mode.loop();
+        mode.loop();
+        assertEquals(0, left.getPower(), 0);
+        mode.loop();
+        assertTrue("Three new good readings should restore positioning", Math.abs(left.getPower()) > 0.05);
+    }
+
     private void assertFeedStopped() {
         assertEquals(0.0, hardware.intake.getPower(), 0.0);
         assertEquals(0.0, hardware.transfer.getPower(), 0.0);

@@ -71,7 +71,12 @@ The desktop turret model applies both servo commands and their configured SDK
 directions. Its coupling assumes equal effort from the two servos. The FTC
 analog input wrapper reports the Control Hub's 3.3 V limit on both encoder
 ports. The model rounds each encoder's calibrated signal to millivolts and
-wraps it once per revolution. A ball
+wraps it once per revolution. Tests inject non-finite and out-of-range
+feedback through the analog input. The robot retains its last good angle,
+pauses closed-loop turret positioning and stops a feed using that control.
+An interrupted zero requires three new stable readings. Teleop requires a
+fresh shoot press after recovery. A failed read that returns an in-range
+voltage still needs independent detection or hardware evidence. A ball
 still in flight when Teleop starts can finish its flight, and the Teleop hit
 counter only includes shots launched during Teleop.
 The moving-shot tests require a shot launched while moving to reach the

@@ -393,6 +393,9 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
     telemetry.addData("Drive rate (Hz)", "%.1f", driveRate)
     telemetry.addData("Observed gamepad updates (Hz)", "%.1f", gamepadRate)
     if (!canFeedShot()) telemetry.addData("Auto-aim", "Paused. Press shoot again after Pinpoint recovers.")
+    if (!robot.shooter.turretFeedbackAllowsFeed()) {
+      telemetry.addData("Turret feedback", "Paused. Check the encoder and press shoot again when ready.")
+    }
     if (fast != null) {
       telemetry.addData("Native Pinpoint samples (Hz)", "%.1f", poseRate)
       telemetry.addData("Pinpoint status", if (fast.poseIsFresh()) "fresh" else "waiting/stale")

@@ -42,6 +42,9 @@ class Shooter : Mechanism {
     const val FLYWHEEL_ENCODER_TICKS_PER_REV = 28.0
     const val BLOCKER_ENGAGED_POSITION = 0.24
     const val BLOCKER_RETRACTED_POSITION = 0.43
+    private const val LEFT_TURRET_ENCODER_PEAK_VOLTS = 3.2633
+    // Allow one millivolt for the ADC reading around the encoder's calibrated peak.
+    private const val TURRET_ENCODER_MAX_RADIANS = 2 * PI * (1 + 0.001 / LEFT_TURRET_ENCODER_PEAK_VOLTS)
 
     @JvmField
     var shooterP = 0.005
@@ -88,7 +91,7 @@ class Shooter : Mechanism {
       "LTurretServo",
       NextAnalogInput(
         "TurretServoEncoder1",
-        maxVoltage = 3.2633.volts
+        maxVoltage = LEFT_TURRET_ENCODER_PEAK_VOLTS.volts
       )
     ).also {
       it.reverse()
@@ -122,6 +125,8 @@ class Shooter : Mechanism {
   private var turretZeroPending = false
   private var turretZeroCandidate: Angle? = null
   private var turretZeroStableSamples = 0
+  private var turretFeedbackValid = false
+  private val turretFeedbackReady get() = turretFeedbackValid && !turretZeroPending
 
   private val turretPID = PIDController(
     kP = turretP,
@@ -204,7 +209,14 @@ class Shooter : Mechanism {
    * Updates turret position by reading the servo encoder.
    */
   fun updateTurretAngle() {
-    val rawAngle = leftTurretServo.angle
+    val radians = leftTurretServo.angle.baseUnitMagnitude
+    turretFeedbackValid = radians.isFinite() && radians in 0.0..TURRET_ENCODER_MAX_RADIANS
+    if (!turretFeedbackValid) {
+      turretZeroCandidate = null
+      turretZeroStableSamples = 0
+      return
+    }
+    val rawAngle = radians.coerceAtMost(2 * PI).radians
 
     // Wait for three consistent readings before establishing zero.
     if (turretZeroPending) {
@@ -287,6 +299,9 @@ class Shooter : Mechanism {
     turretPIDOn = true
     targetTurretAngle = wrapRadians(angle.into(Radians)).radians
   }
+
+  internal fun turretFeedbackAllowsFeed(): Boolean =
+    turretFeedbackReady || (!turretPIDOn && !(autoAlign && turretAutoAlign))
 
   fun offsetTurretAlignmentRight() {
     hiveAlignmentTurretOffset += 1.0.degrees
@@ -512,7 +527,10 @@ class Shooter : Mechanism {
     }
 
     // region Turret PID
-    if (turretPIDOn && !turretZeroPending) {
+    if (turretPIDOn && !turretFeedbackReady) {
+      turretPID.reset()
+      StopActions.runAll({ leftTurretServo.power = 0.0 }, { rightTurretServo.power = 0.0 })
+    } else if (turretPIDOn) {
       turretPID.coefficients.kP = turretP
       turretPID.coefficients.kD = turretD
 

@@ -67,7 +67,8 @@ counter only includes shots launched during Teleop.
 The moving-shot tests require a shot launched while moving to reach the
 selected cell for each alliance. AdvantageScope reports hits per cell.
 The simulator's planar cell centers are fixed independently of the robot's
-aim coordinates. By default, hit detection uses horizontal alignment.
+aim coordinates. The default planar model checks the flight path between
+physics samples for the first cell it crosses.
 [FIRST BIOBUZZ arena manual](https://ftc-resources.firstinspires.org/ftc/game/manual-09)
 Simulated ball transport uses the actual shaft turns in each physics step,
 limited by the roller that traveled less relative to its nominal speed.

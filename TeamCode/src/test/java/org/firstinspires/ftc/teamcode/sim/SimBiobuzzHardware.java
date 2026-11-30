@@ -55,6 +55,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private static final double MIN_LAUNCH_RPM = 1400;
     private static final double TURRET_OFFSET = -28.0 / 25.4;
     private static final double HIVE_RADIUS = 4.0;
+    private static final double PLANAR_FLIGHT_SECONDS = 2.0;
     // Nominal planar field targets in Pedro inches. Keep these independent of Shooter's aim settings.
     private static final Map<HivePosition, Vector2D> HIVE_CENTERS = hiveCenters();
     private static final double FIELD_SIZE_INCHES = 141.5;
@@ -746,19 +747,26 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         for (Iterator<Projectile> iterator = projectiles.iterator(); iterator.hasNext();) {
             Projectile ball = iterator.next();
             double previousAge = ball.age;
-            ball.x += ball.vx * seconds;
-            ball.y += ball.vy * seconds;
-            ball.age += seconds;
+            double elapsed = ball.flight == null ? Math.min(seconds, PLANAR_FLIGHT_SECONDS - previousAge) : seconds;
+            double startX = ball.x;
+            double startY = ball.y;
+            double travelX = ball.vx * elapsed;
+            double travelY = ball.vy * elapsed;
+            ball.x += travelX;
+            ball.y += travelY;
+            ball.age += elapsed;
 
             if (ball.flight == null) {
-                if (recordHit(ball, ball.x, ball.y) || ball.age >= 2) iterator.remove();
+                if (recordFirstHit(ball, startX, startY, travelX, travelY) || ball.age >= PLANAR_FLIGHT_SECONDS) {
+                    iterator.remove();
+                }
                 continue;
             }
 
             double openingTime = ball.flight.openingTime;
             if (previousAge < openingTime && openingTime <= ball.age) {
-                double pastOpening = ball.age - openingTime;
-                if (recordHit(ball, ball.x - ball.vx * pastOpening, ball.y - ball.vy * pastOpening)) {
+                double toOpening = openingTime - previousAge;
+                if (recordFirstHit(ball, startX + ball.vx * toOpening, startY + ball.vy * toOpening, 0, 0)) {
                     iterator.remove();
                     continue;
                 }
@@ -775,18 +783,37 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         }
     }
 
-    private boolean recordHit(Projectile ball, double x, double y) {
+    private boolean recordFirstHit(Projectile ball, double x, double y, double travelX, double travelY) {
+        double length = Math.hypot(travelX, travelY);
+        double unitX = length == 0 ? 0 : travelX / length;
+        double unitY = length == 0 ? 0 : travelY / length;
+        HivePosition firstCell = null;
+        double firstContact = Double.POSITIVE_INFINITY;
         for (Map.Entry<HivePosition, Vector2D> cell : HIVE_CENTERS.entrySet()) {
             Vector2D target = cell.getValue();
-            if (!(Math.hypot(x - target.x(), y - target.y()) <= HIVE_RADIUS)) continue;
-            if (ball.launchRun == runNumber) {
-                hits++;
-                hiveHits.merge(cell.getKey(), 1, Integer::sum);
-                if (ball.launchedWhileMoving) movingHiveHits.merge(cell.getKey(), 1, Integer::sum);
+            double contact = cellEntryDistance(target.x() - x, target.y() - y, unitX, unitY);
+            if (contact <= length && contact < firstContact) {
+                firstContact = contact;
+                firstCell = cell.getKey();
             }
-            return true;
         }
-        return false;
+        if (firstCell == null) return false;
+        if (ball.launchRun == runNumber) {
+            hits++;
+            hiveHits.merge(firstCell, 1, Integer::sum);
+            if (ball.launchedWhileMoving) movingHiveHits.merge(firstCell, 1, Integer::sum);
+        }
+        return true;
+    }
+
+    private static double cellEntryDistance(double toCenterX, double toCenterY, double unitX, double unitY) {
+        double radiusSquared = HIVE_RADIUS * HIVE_RADIUS;
+        if (toCenterX * toCenterX + toCenterY * toCenterY <= radiusSquared) return 0;
+        double along = toCenterX * unitX + toCenterY * unitY;
+        double across = toCenterX * unitY - toCenterY * unitX;
+        double acrossSquared = across * across;
+        if (along <= 0 || acrossSquared > radiusSquared) return Double.POSITIVE_INFINITY;
+        return along - Math.sqrt(radiusSquared - acrossSquared);
     }
 
     private void logProjectiles() {

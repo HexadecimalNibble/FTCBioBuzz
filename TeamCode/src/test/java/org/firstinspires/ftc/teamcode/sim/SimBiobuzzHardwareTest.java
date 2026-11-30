@@ -447,6 +447,27 @@ public final class SimBiobuzzHardwareTest {
         assertEquals(0, hardware.movingHitsAt(HivePosition.RedNonAudience));
     }
 
+    @Test public void planarShotCanGrazeACellBetweenPhysicsSamples() {
+        SimBiobuzzHardware grazing = readyToShoot(0);
+        SimBiobuzzHardware missing = readyToShoot(0);
+        // Put the closest approach midway between the 100 ms and 105 ms samples.
+        double speed = SimBiobuzzHardware.PROJECTILE_SPEED
+                * grazing.flywheel.getRPM() / SimBiobuzzHardware.REFERENCE_SHOT_RPM;
+        double robotX = 58 - speed * 0.1045 + 28.0 / 25.4;
+        grazing.drive.setPosition(new MotionVector(robotX, 57.999, 0));
+        missing.drive.setPosition(new MotionVector(robotX, 58.001, 0));
+        stepUntilShot(1, grazing, missing);
+
+        grazing.advancePhysics(0.100);
+        missing.advancePhysics(0.100);
+        assertEquals(0, grazing.hits);
+        grazing.advancePhysics(0.005);
+        missing.advancePhysics(0.005);
+        assertEquals("The shot passes through the cell before the next sample",
+                1, grazing.hitsAt(HivePosition.RedAudience));
+        assertEquals("A shot just outside the cell still misses", 0, missing.hits);
+    }
+
     @Test public void ballisticShotMustDescendThroughTheCellOpening() {
         SimBiobuzzHardware onTarget = readyToShoot(0);
         onTarget.configureBallisticShots(SimBallisticShot.parse("20,61,80,3000,40"));

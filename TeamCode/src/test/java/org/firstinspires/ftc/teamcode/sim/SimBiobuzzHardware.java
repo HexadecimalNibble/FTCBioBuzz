@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.sim;
 
 import com.qualcomm.robotcore.hardware.AnalogInput;
+import com.qualcomm.robotcore.hardware.AnalogInputController;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.CRServoImplEx;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -227,8 +228,14 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         register("BackLED", positionalServo(controlHubServos, 5));
         register("RTurretServo", continuousServo(servoHub, 4));
         register("LTurretServo", continuousServo(servoHub, 5));
-        register("TurretServoEncoder1", encoder(3.2633));
-        register("TurretServoEncoder2", encoder(3.3));
+        AnalogInputController analogController = mock(AnalogInputController.class, withSettings().stubOnly());
+        when(analogController.getMaxAnalogInputVoltage()).thenReturn(3.3);
+        when(analogController.getAnalogInputVoltage(0)).thenAnswer(call -> turretEncoderVoltage(3.2633));
+        when(analogController.getAnalogInputVoltage(1)).thenAnswer(call -> turretEncoderVoltage(3.3));
+        when(analogController.getManufacturer()).thenReturn(HardwareDevice.Manufacturer.Lynx);
+        when(analogController.getConnectionInfo()).thenReturn("Simulated Control Hub");
+        register("TurretServoEncoder1", turretEncoder(analogController, 0));
+        register("TurretServoEncoder2", turretEncoder(analogController, 1));
         intakeDigitalController = intakeDigitalController(0);
         register("IntakeDistanceSensor", new DigitalChannelImpl(intakeDigitalController, 0) {
             @Override public String getDeviceName() { return "Simulated intake digital input"; }
@@ -808,14 +815,17 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         return controller;
     }
 
-    private AnalogInput encoder(double maxVoltage) {
-        AnalogInput encoder = mock(AnalogInput.class, withSettings().stubOnly());
-        when(encoder.getVoltage()).thenAnswer(call -> {
-            // Keep the initial sample away from the voltage wrap boundary.
-            double turns = 0.5 + turretAngle / (2 * Math.PI);
-            return (turns - Math.floor(turns)) * maxVoltage;
-        });
-        return encoder;
+    private static AnalogInput turretEncoder(AnalogInputController controller, int port) {
+        return new AnalogInput(controller, port) {
+            @Override public String getDeviceName() { return "Simulated turret analog encoder"; }
+        };
+    }
+
+    private double turretEncoderVoltage(double encoderPeakVoltage) {
+        // Keep the initial sample away from the voltage wrap boundary.
+        double turns = 0.5 + turretAngle / (2 * Math.PI);
+        double volts = (turns - Math.floor(turns)) * encoderPeakVoltage;
+        return Math.round(volts * 1000) * 0.001;
     }
 
     private void beginTransit(FeedAction action) {

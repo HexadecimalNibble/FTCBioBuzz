@@ -260,6 +260,23 @@ public final class Simulate {
         runUntil(() -> hardware.movingHitsAt(expectedCell) > 0, 1500);
     }
 
+    @Test public void turretTrackingStaysContinuousAcrossTheAnalogWrapInBothDirections() {
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        Shooter shooter = mode.robot.getShooter();
+        hardware.turretAngle = Math.PI - 0.02;
+        shooter.resetTurretAngle();
+        for (int sample = 0; sample < 3; sample++) shooter.updateTurretAngle();
+        assertEquals(0, shooter.getTotalTurretAngle().getBaseUnitMagnitude(), 0);
+
+        hardware.turretAngle = Math.PI + 0.02;
+        shooter.updateTurretAngle();
+        assertEquals(0.04, shooter.getTotalTurretAngle().getBaseUnitMagnitude(), 0.003);
+        hardware.turretAngle = Math.PI - 0.02;
+        shooter.updateTurretAngle();
+        assertEquals(0, shooter.getTotalTurretAngle().getBaseUnitMagnitude(), 0.003);
+    }
+
     @Test public void movingShotLeadDecreasesAsMeasuredFlywheelRpmIncreases() {
         enableMovingShotScenario();
         startMode(new SimNextOpMode.TeleopMode());

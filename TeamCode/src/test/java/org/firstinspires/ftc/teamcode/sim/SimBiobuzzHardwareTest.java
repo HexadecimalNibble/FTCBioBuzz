@@ -376,6 +376,32 @@ public final class SimBiobuzzHardwareTest {
         assertTrue(sensor.getState());
     }
 
+    @Test public void turretEncodersReportTheControlHubLimitAndTheirOwnPorts() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
+        AnalogInput left = hardware.get(AnalogInput.class, "TurretServoEncoder1");
+        AnalogInput right = hardware.get(AnalogInput.class, "TurretServoEncoder2");
+        assertEquals(3.3, left.getMaxVoltage(), 0);
+        assertEquals(3.3, right.getMaxVoltage(), 0);
+        assertTrue(left.getConnectionInfo().endsWith("analog port 0"));
+        assertTrue(right.getConnectionInfo().endsWith("analog port 1"));
+    }
+
+    @Test public void turretEncoderSamplesUseCalibratedMillivoltsAndWrap() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
+        AnalogInput left = hardware.get(AnalogInput.class, "TurretServoEncoder1");
+        AnalogInput right = hardware.get(AnalogInput.class, "TurretServoEncoder2");
+        hardware.turretAngle = Math.PI / 2;
+        assertEquals(2.447, left.getVoltage(), 1e-9);
+        assertEquals(2.475, right.getVoltage(), 1e-9);
+
+        hardware.turretAngle = Math.PI - 0.002;
+        assertEquals(3.262, left.getVoltage(), 1e-9);
+        assertEquals(3.299, right.getVoltage(), 1e-9);
+        hardware.turretAngle = Math.PI;
+        assertEquals(0, left.getVoltage(), 0);
+        assertEquals(0, right.getVoltage(), 0);
+    }
+
     @Test public void reversedTurretServoFightsTheOtherServo() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware();
         CRServo left = hardware.get(CRServo.class, "LTurretServo");

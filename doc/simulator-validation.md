@@ -68,7 +68,10 @@ Teleop pauses auto-aim and closes the feed if Pinpoint rejects a reading
 during an auto-aimed shot. After recovery, a new shoot press starts feeding.
 Manual shooting remains available during a brief rejected read.
 The desktop turret model applies both servo commands and their configured SDK
-directions. Its coupling assumes equal effort from the two servos. A ball
+directions. Its coupling assumes equal effort from the two servos. The FTC
+analog input wrapper reports the Control Hub's 3.3 V limit on both encoder
+ports. The model rounds each encoder's calibrated signal to millivolts and
+wraps it once per revolution. A ball
 still in flight when Teleop starts can finish its flight, and the Teleop hit
 counter only includes shots launched during Teleop.
 The moving-shot tests require a shot launched while moving to reach the

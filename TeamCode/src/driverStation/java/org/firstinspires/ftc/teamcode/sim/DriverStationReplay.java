@@ -1,6 +1,8 @@
 package org.firstinspires.ftc.teamcode.sim;
 
+import org.codeblooded.driverstation.DriverStationConnection;
 import org.codeblooded.driverstation.DriverStationWindow;
+import org.codeblooded.driverstation.packets.KeyPacket;
 
 import javax.swing.JButton;
 import javax.swing.JFrame;
@@ -8,20 +10,44 @@ import javax.swing.JMenuBar;
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 import java.awt.Desktop;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Optional;
+import java.util.Set;
 
 public final class DriverStationReplay {
     public static void main(String[] args) {
         int port = args.length == 0 ? 8080 : Integer.parseInt(args[0]);
         SwingUtilities.invokeLater(() -> {
-            JFrame station = new DriverStationWindow(port);
+            DriverStationWindow station = new DriverStationWindow(port);
+            releaseKeyboardOnFocusLoss(station);
             addReplayButton(station, Paths.get("TeamCode", "sim-logs").toAbsolutePath());
         });
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void releaseKeyboardOnFocusLoss(DriverStationWindow station) {
+        try {
+            // The bundled FTCodeSim window owns the set used to filter repeated key presses.
+            Field pressedKeys = DriverStationWindow.class.getDeclaredField("pressedKeys");
+            Field connection = DriverStationWindow.class.getDeclaredField("connection");
+            pressedKeys.setAccessible(true);
+            connection.setAccessible(true);
+            DriverStationConnection packets = (DriverStationConnection) connection.get(station);
+            DriverStationKeyboard keyboard = new DriverStationKeyboard(
+                    (Set<Integer>) pressedKeys.get(station), key -> packets.send(new KeyPacket(key, false)));
+            station.addWindowFocusListener(new WindowAdapter() {
+                @Override public void windowLostFocus(WindowEvent event) { keyboard.releaseAll(); }
+            });
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException("Could not wire keyboard focus handling to FTCodeSim.", failure);
+        }
     }
 
     private static void addReplayButton(JFrame station, Path logDirectory) {

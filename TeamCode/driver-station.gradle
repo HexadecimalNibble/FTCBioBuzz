@@ -1,5 +1,15 @@
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
+
+buildscript {
+    repositories { mavenCentral() }
+    dependencies { classpath 'org.ow2.asm:asm:9.8' }
+}
 
 def simulator = 'org.codeblooded.ftcodesim:ftcodesim:0.3.1-beta'
 dependencies.add('testImplementation', simulator) {
@@ -56,19 +66,53 @@ dependencies.add('testImplementation', files(replayClasses.flatMap { it.archiveF
 
 if (providers.gradleProperty('interactiveSim').isPresent()) {
     def launcher = 'org.firstinspires.ftc.teamcode.sim.DriverStationReplay'
+    def transportClass = 'org/codeblooded/driverstation/DriverStationConnection.class'
+    def patchedTransport = layout.buildDirectory.dir('intermediates/simulator/transport')
+    def patchTransport = tasks.register('patchSimulatorDriverStationTransport') {
+        dependsOn(extractStation)
+        inputs.file(stockStation)
+        outputs.file(patchedTransport.map { it.file(transportClass) })
+        doLast {
+            new ZipFile(stockStation.get().asFile).withCloseable { stock ->
+                def entry = stock.getEntry(transportClass)
+                if (entry == null) throw new GradleException("FTCodeSim is missing ${transportClass}")
+                def reader = stock.getInputStream(entry).withCloseable { new ClassReader(it) }
+                def writer = new ClassWriter(reader, 0)
+                def patch = new ClassVisitor(Opcodes.ASM9, writer) {
+                    boolean sendFound
+
+                    @Override
+                    MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+                        if (name == 'send' && descriptor == '(Lorg/codeblooded/driverstation/packets/Packet;)V') {
+                            // Swing and the controller poller write to this same stream.
+                            access |= Opcodes.ACC_SYNCHRONIZED
+                            sendFound = true
+                        }
+                        return super.visitMethod(access, name, descriptor, signature, exceptions)
+                    }
+                }
+                reader.accept(patch, 0)
+                if (!patch.sendFound) throw new GradleException('FTCodeSim Driver Station packet writer changed')
+                def target = patchedTransport.get().file(transportClass).asFile
+                target.parentFile.mkdirs()
+                target.bytes = writer.toByteArray()
+            }
+        }
+    }
     def replayResources = layout.buildDirectory.dir('intermediates/simulator/replay')
     def replayStation = tasks.register('packageSimulatorDriverStation', Jar) {
-        dependsOn(extractStation, compileStation)
+        dependsOn(extractStation, compileStation, patchTransport)
         destinationDirectory = replayResources.map { it.dir('assets') }
         archiveFileName = 'DriverStationWindow-all.jar'
         manifest.attributes('Main-Class': launcher)
         from({ zipTree(stockStation.get().asFile) }) {
-            exclude('META-INF/MANIFEST.MF')
+            exclude('META-INF/MANIFEST.MF', transportClass)
         }
         from({ zipTree(replayDecoder.singleFile) }) {
             exclude('META-INF/MANIFEST.MF')
         }
         from(compileStation.flatMap { it.destinationDirectory })
+        from(patchedTransport)
         from('src/driverStation/resources')
     }
     tasks.withType(Test).matching { it.name == 'testDebugUnitTest' }.configureEach { test ->

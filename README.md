@@ -66,6 +66,8 @@ diagnostics and Android Blaze I/O require robot hardware.
   and **H** to stop the flywheel. With two controllers, gamepad 1 drives and
   gamepad 2 uses Triangle/Y to aim and Cross/A to shoot.
 
+Switching away from the Driver Station releases any held keyboard controls.
+
 After stopping an auto, click **Open Last Auto** in the Driver Station to
 open the latest saved autonomous recording in AdvantageScope. With a standard
 Windows installation, the button opens the **Biobuzz Auto Replay** field view

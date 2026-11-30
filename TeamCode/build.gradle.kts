@@ -58,6 +58,7 @@ tasks.withType<Test>().configureEach {
   systemProperty("biobuzz.simBatteryVoltage", providers.gradleProperty("simBatteryVoltage").getOrElse("13.0"))
   systemProperty("biobuzz.simVoltageTraceDir", providers.gradleProperty("simVoltageTraceDir").getOrElse(""))
   systemProperty("biobuzz.simFlywheelShotDropRpm", providers.gradleProperty("simFlywheelShotDropRpm").getOrElse("0.0"))
+  systemProperty("biobuzz.simBlockerTravelSeconds", providers.gradleProperty("simBlockerTravelSeconds").getOrElse("0.08"))
   systemProperty("biobuzz.simBallisticShot", providers.gradleProperty("simBallisticShot").getOrElse(""))
   systemProperty("biobuzz.simFieldBalls", providers.gradleProperty("simFieldBalls").getOrElse(""))
   systemProperty("biobuzz.exportDriveTrace", providers.gradleProperty("exportSimDriveTrace").isPresent)

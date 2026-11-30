@@ -61,6 +61,10 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private static final double INTAKE_HALF_WIDTH_INCHES = 4.5;
     private static final double INTAKE_REACH_INCHES = 2.25;
     private static final double EJECT_ROLLOUT_INCHES = 6.0;
+    private static final double BLOCKER_CLOSED_POSITION = 0.24;
+    private static final double BLOCKER_OPEN_POSITION = 0.43;
+    private static final double BLOCKER_CLEARANCE_POSITION = 0.35;
+    private static final double DEFAULT_BLOCKER_TRAVEL_SECONDS = 0.08;
 
     private static final double MAX_PHYSICS_STEP_SECONDS = 0.005;
     private static final double MAX_CATCH_UP_SECONDS = 0.100;
@@ -89,7 +93,9 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private final TurretServo rightTurret = new TurretServo();
     private long runNumber;
     double turretAngle;
-    double blocker;
+    double blocker = BLOCKER_CLOSED_POSITION;
+    double physicalBlocker = BLOCKER_CLOSED_POSITION;
+    private double blockerRate = (BLOCKER_OPEN_POSITION - BLOCKER_CLOSED_POSITION) / DEFAULT_BLOCKER_TRAVEL_SECONDS;
     private double fullSpeedFeedSeconds;
     private FeedAction transitAction = FeedAction.NONE;
     private int offeredBalls;
@@ -102,6 +108,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     SimBiobuzzHardware() {
         this(Double.parseDouble(System.getProperty("biobuzz.simBatteryVoltage", "13.0")),
                 configuredShotDrop());
+        configureBlockerTravel();
     }
 
     SimBiobuzzHardware(double voltage) {
@@ -117,9 +124,20 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     }
 
     static SimBiobuzzHardware withVoltageSource(DoubleSupplier voltage) {
-        return new SimBiobuzzHardware(voltage, configuredShotDrop(), System::nanoTime);
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(voltage, configuredShotDrop(), System::nanoTime);
+        hardware.configureBlockerTravel();
+        return hardware;
     }
 
+    private void configureBlockerTravel() {
+        double seconds = Double.parseDouble(System.getProperty("biobuzz.simBlockerTravelSeconds",
+                Double.toString(DEFAULT_BLOCKER_TRAVEL_SECONDS)));
+        double rate = (BLOCKER_OPEN_POSITION - BLOCKER_CLOSED_POSITION) / seconds;
+        if (!(seconds > 0) || !Double.isFinite(seconds) || !Double.isFinite(rate)) {
+            throw new IllegalArgumentException("Simulated blocker travel time must be positive and finite");
+        }
+        blockerRate = rate;
+    }
     private static double configuredShotDrop() {
         return Double.parseDouble(System.getProperty("biobuzz.simFlywheelShotDropRpm", "0.0"));
     }
@@ -188,8 +206,12 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         register("BackLED", servo());
         register("HoodServo", servo());
         ServoImplEx blockerServo = servo();
-        doAnswer(call -> { blocker = call.getArgument(0); return null; })
-                .when(blockerServo).setPosition(anyDouble());
+        doAnswer(call -> {
+            double position = call.getArgument(0);
+            if (Double.isNaN(position)) throw new IllegalArgumentException("Blocker command is NaN");
+            blocker = Math.max(0, Math.min(1, position));
+            return null;
+        }).when(blockerServo).setPosition(anyDouble());
         when(blockerServo.getPosition()).thenAnswer(call -> blocker);
         register("BlockerServo", blockerServo);
 
@@ -203,7 +225,6 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         register("IntakeDistanceSensor", sensor);
 
         drive.setPosition(TELEOP_START);
-        blocker = 0.24;
         balls = CAPACITY;
         pinpoint.update();
     }
@@ -358,7 +379,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         MotionVector velocity = drive.getVelocity();
         return velocity.x != 0 || velocity.y != 0 || velocity.theta != 0
                 || flywheel.getRPM() != 0 || intake.getRPM() != 0 || transfer.getRPM() != 0
-                || !projectiles.isEmpty();
+                || physicalBlocker != blocker || !projectiles.isEmpty();
     }
 
     private void advancePhysicsStep(double seconds) {
@@ -468,6 +489,9 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         double combinedTurretPower = -(leftTurret.shaftPower + rightTurret.shaftPower) / 2.0;
         turretAngle += combinedTurretPower * 4.5 * seconds;
         updateProjectiles(seconds);
+        double travel = blocker - physicalBlocker;
+        double step = blockerRate * seconds;
+        physicalBlocker = Math.abs(travel) <= step ? blocker : physicalBlocker + Math.copySign(step, travel);
         double intakeSpeed = intake.getRPM() / intake.getMaxRPM();
         double transferSpeed = transfer.getRPM() / transfer.getMaxRPM();
         FeedAction action = feedAction(intakeSpeed, transferSpeed);
@@ -501,6 +525,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         Logger.recordOutput("Biobuzz/Balls loaded", balls);
         Logger.recordOutput("Biobuzz/Turret angle (degrees)", Math.toDegrees(turretAngle));
         Logger.recordOutput("Biobuzz/Flywheel RPM", flywheel.getRPM());
+        Logger.recordOutput("Biobuzz/Blocker command", blocker);
+        Logger.recordOutput("Biobuzz/Blocker position", physicalBlocker);
         Logger.recordOutput("Biobuzz/Shots", shots);
         Logger.recordOutput("Biobuzz/Moving shots", movingShots);
         Logger.recordOutput("Biobuzz/Hive hits", hits);
@@ -516,7 +542,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         }
         if (intakeSpeed < 0 && transferSpeed < 0 && balls > 0) return FeedAction.EJECT;
         if (intakeSpeed <= 0 || transferSpeed <= 0) return FeedAction.NONE;
-        if (blocker > 0.35) {
+        if (physicalBlocker > BLOCKER_CLEARANCE_POSITION) {
             return balls > 0 && flywheel.getRPM() > 1400 ? FeedAction.SHOOT : FeedAction.NONE;
         }
         if (balls >= CAPACITY) return FeedAction.NONE;

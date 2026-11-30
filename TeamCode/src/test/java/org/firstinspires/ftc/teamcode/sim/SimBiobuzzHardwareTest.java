@@ -426,7 +426,7 @@ public final class SimBiobuzzHardwareTest {
         hardware.transfer.setPower(1);
         hardware.advancePhysics(0.8);
         hardware.get(Servo.class, "BlockerServo").setPosition(0.43);
-        hardware.advancePhysics(0.23);
+        stepUntilShot(1, hardware);
         assertEquals(1, hardware.shots);
         assertEquals(0, hardware.hits);
 
@@ -436,6 +436,18 @@ public final class SimBiobuzzHardwareTest {
         assertEquals(0, hardware.shots);
         assertEquals("A shot launched in Auto should not count as a Teleop hit", 0, hardware.hits);
         assertEquals(0, hardware.hitsAt(HivePosition.RedAudience));
+    }
+
+    @Test public void shotWaitsForThePhysicalBlockerToClear() {
+        SimBiobuzzHardware hardware = readyToShoot(0);
+        assertEquals(Shooter.BLOCKER_RETRACTED_POSITION,
+                hardware.get(Servo.class, "BlockerServo").getPosition(), 0);
+
+        hardware.advancePhysics(0.22);
+        assertEquals("The servo needs travel time before a ball can feed", 0, hardware.shots);
+        assertEquals(3, hardware.ballsLoaded());
+        stepUntilShot(1, hardware);
+        assertEquals(2, hardware.ballsLoaded());
     }
 
     @Test public void brieflyClosingTheBlockerPausesAnInProgressShot() {
@@ -450,9 +462,38 @@ public final class SimBiobuzzHardwareTest {
         assertEquals(3, hardware.ballsLoaded());
 
         gate.setPosition(Shooter.BLOCKER_RETRACTED_POSITION);
-        hardware.advancePhysics(0.10);
+        hardware.advancePhysics(0.14);
         assertEquals(1, hardware.shots);
         assertEquals(2, hardware.ballsLoaded());
+    }
+
+    @Test public void blockerFinishesClosingAfterRollersStop() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
+        Servo gate = hardware.get(Servo.class, "BlockerServo");
+        gate.setPosition(Shooter.BLOCKER_RETRACTED_POSITION);
+        hardware.advancePhysics(0.08);
+        assertEquals(Shooter.BLOCKER_RETRACTED_POSITION, hardware.physicalBlocker, 1e-9);
+
+        gate.setPosition(Shooter.BLOCKER_ENGAGED_POSITION);
+        hardware.resetAt(1_000_000_000L);
+        hardware.prepareOpModeAt(false, 1_020_000_000L);
+        assertEquals(Shooter.BLOCKER_ENGAGED_POSITION, hardware.blocker, 0);
+        assertEquals("The disabled simulation should advance the gate with all motors at rest",
+                0.3825, hardware.physicalBlocker, 1e-9);
+        assertEquals(0, hardware.shots);
+
+        hardware.advancePhysics(0.08);
+        assertEquals(Shooter.BLOCKER_ENGAGED_POSITION, hardware.physicalBlocker, 0);
+        assertEquals(3, hardware.ballsLoaded());
+    }
+
+    @Test public void blockerUsesTheConfiguredTravelTime() {
+        double travelSeconds = Double.parseDouble(System.getProperty("biobuzz.simBlockerTravelSeconds", "0.08"));
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        double closed = hardware.physicalBlocker;
+        hardware.get(Servo.class, "BlockerServo").setPosition(Shooter.BLOCKER_RETRACTED_POSITION);
+        hardware.advancePhysics(travelSeconds / 2);
+        assertEquals((closed + hardware.blocker) / 2, hardware.physicalBlocker, 1e-9);
     }
 
     @Test public void ballLoadReducesEncoderSpeedAndCarriesIntoTheNextShot() {

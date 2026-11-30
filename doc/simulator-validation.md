@@ -88,7 +88,13 @@ OpMode writes a new command. [FTC SDK 12.0.0 RobotCore sources](https://repo.mav
 The full-speed transit times and disabled ball behavior still need robot data.
 The blocker takes time to travel between its commanded positions. Feed
 checks use the simulated gate position, and AdvantageScope logs that
-position alongside the command. The default travel time is an estimated
+position alongside the command and PWM state. The FTC wrappers apply
+servo direction and range scaling before commands reach the PWM model.
+Disabling PWM pauses the modeled blocker and removes turret effort.
+The disabled blocker is assumed to stay where it stopped. Actual
+movement without PWM depends on the servo and load.
+[REV Servo Hub channel power](https://docs.revrobotics.com/rev-crossover-products/servo/servo-hub/channel-power)
+The default travel time is an estimated
 80 ms from engaged to retracted. Set `-PsimBlockerTravelSeconds` to a
 measured travel time for the interactive or calibration runs. The model
 uses the same speed in both directions.

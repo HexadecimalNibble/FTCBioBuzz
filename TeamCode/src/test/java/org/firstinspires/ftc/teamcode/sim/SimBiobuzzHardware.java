@@ -8,8 +8,11 @@ import com.qualcomm.robotcore.hardware.DcMotorImplEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.DigitalChannel;
 import com.qualcomm.robotcore.hardware.PwmControl;
+import com.qualcomm.robotcore.hardware.ServoController;
+import com.qualcomm.robotcore.hardware.ServoControllerEx;
 import com.qualcomm.robotcore.hardware.ServoImplEx;
 import com.qualcomm.robotcore.hardware.configuration.typecontainers.MotorConfigurationType;
+import com.qualcomm.robotcore.hardware.configuration.typecontainers.ServoConfigurationType;
 import com.qualcomm.robotcore.util.LastKnown;
 import org.codeblooded.ftcodesim.ascope.SeasonField;
 import org.codeblooded.ftcodesim.ascope.SourceType;
@@ -96,11 +99,13 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private SimBallisticShot ballisticShot;
     private final List<Vector2D> startingFieldBalls = new ArrayList<>();
     private final List<Vector2D> fieldBalls = new ArrayList<>();
-    private final TurretServo leftTurret = new TurretServo();
-    private final TurretServo rightTurret = new TurretServo();
+    private final ServoChannel leftTurret = new ServoChannel(0.5);
+    private final ServoChannel rightTurret = new ServoChannel(0.5);
+    private final ServoChannel blockerServo = new ServoChannel(BLOCKER_CLOSED_POSITION);
+    private final CRServoImplEx leftTurretSdk;
+    private final CRServoImplEx rightTurretSdk;
     private long runNumber;
     double turretAngle;
-    double blocker = BLOCKER_CLOSED_POSITION;
     double physicalBlocker = BLOCKER_CLOSED_POSITION;
     private double blockerRate = (BLOCKER_OPEN_POSITION - BLOCKER_CLOSED_POSITION) / DEFAULT_BLOCKER_TRAVEL_SECONDS;
     private double fullSpeedFeedSeconds;
@@ -203,21 +208,16 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         registerWheel(config.backLeftMotorName, 1, -1, () -> 0);
         registerWheel(config.frontRightMotorName, 2, 1, () -> 0);
         registerWheel(config.backRightMotorName, 3, 1, () -> 0);
-        register("FlowerIntakeServo", servo());
-        register("BackLED", servo());
-        register("HoodServo", servo());
-        ServoImplEx blockerServo = servo();
-        doAnswer(call -> {
-            double position = call.getArgument(0);
-            if (Double.isNaN(position)) throw new IllegalArgumentException("Blocker command is NaN");
-            blocker = Math.max(0, Math.min(1, position));
-            return null;
-        }).when(blockerServo).setPosition(anyDouble());
-        when(blockerServo.getPosition()).thenAnswer(call -> blocker);
-        register("BlockerServo", blockerServo);
-
-        register("LTurretServo", turretController(leftTurret));
-        register("RTurretServo", turretController(rightTurret));
+        ServoControllerEx servoHub = servoController(new ServoChannel(0), blockerServo,
+                new ServoChannel(0), new ServoChannel(0), rightTurret, leftTurret);
+        ServoControllerEx controlHubServos = servoController(new ServoChannel(0), new ServoChannel(0),
+                new ServoChannel(0), new ServoChannel(0), new ServoChannel(0), new ServoChannel(0));
+        register("FlowerIntakeServo", positionalServo(servoHub, 0));
+        register("BlockerServo", positionalServo(servoHub, 1));
+        register("HoodServo", positionalServo(servoHub, 2));
+        register("BackLED", positionalServo(controlHubServos, 5));
+        rightTurretSdk = register("RTurretServo", continuousServo(servoHub, 4));
+        leftTurretSdk = register("LTurretServo", continuousServo(servoHub, 5));
         register("TurretServoEncoder1", encoder(3.2633));
         register("TurretServoEncoder2", encoder(3.3));
         DigitalChannel sensor = mock(DigitalChannel.class, withSettings().stubOnly());
@@ -275,8 +275,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         // Reset controls without clearing position, momentum, or encoder travel.
         for (Wheel wheel : wheels) wheel.clearCommand();
         for (Runnable stop : stopMechanismMotors) stop.run();
-        leftTurret.reset();
-        rightTurret.reset();
+        stopTurretServo(leftTurretSdk);
+        stopTurretServo(rightTurretSdk);
         lastUpdateNanos = 0;
         deltaTime = 0;
         if (disabledSinceNanos == null) disabledSinceNanos = now;
@@ -284,6 +284,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     }
 
     @Override public double getVoltage() { return battery.getVoltage(); }
+
+    double blockerCommand() { return blockerServo.outputPosition(); }
 
     void offerIntakeBall() {
         offeredBalls++;
@@ -374,13 +376,13 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         MotionVector velocity = drive.getVelocity();
         return velocity.x != 0 || velocity.y != 0 || velocity.theta != 0
                 || flywheel.getRPM() != 0 || intake.getRPM() != 0 || transfer.getRPM() != 0
-                || physicalBlocker != blocker || !projectiles.isEmpty();
+                || (blockerServo.enabled && physicalBlocker != blockerCommand()) || !projectiles.isEmpty();
     }
 
     private void advancePhysicsStep(double seconds) {
         boolean gateOpen = physicalBlocker > BLOCKER_CLEARANCE_POSITION;
-        boolean targetOpen = blocker > BLOCKER_CLEARANCE_POSITION;
-        if (gateOpen != targetOpen) {
+        boolean targetOpen = blockerCommand() > BLOCKER_CLEARANCE_POSITION;
+        if (blockerServo.enabled && gateOpen != targetOpen) {
             double timeToCross = Math.abs(physicalBlocker - BLOCKER_CLEARANCE_POSITION) / blockerRate;
             if (timeToCross <= seconds) {
                 if (timeToCross > 0) advancePlant(timeToCross, gateOpen);
@@ -426,12 +428,15 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         drive.update(seconds);
         // Both shafts drive one turret. Reverse shaft rotation matches a positive encoder angle.
         // Equal effort from the two servos preserves the nominal speed of the model.
-        double combinedTurretPower = -(leftTurret.shaftPower + rightTurret.shaftPower) / 2.0;
+        double combinedTurretPower = -(leftTurret.shaftPower() + rightTurret.shaftPower()) / 2.0;
         turretAngle += combinedTurretPower * 4.5 * seconds;
         updateProjectiles(seconds);
-        double travel = blocker - physicalBlocker;
-        double step = blockerRate * seconds;
-        physicalBlocker = Math.abs(travel) <= step ? blocker : physicalBlocker + Math.copySign(step, travel);
+        if (blockerServo.enabled) {
+            double target = blockerCommand();
+            double travel = target - physicalBlocker;
+            double step = blockerRate * seconds;
+            physicalBlocker = Math.abs(travel) <= step ? target : physicalBlocker + Math.copySign(step, travel);
+        }
     }
 
     private void advanceShooting(double seconds, double feedRate) {
@@ -659,39 +664,102 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         return Double.isFinite(power) ? Math.max(-1, Math.min(1, power)) : 0;
     }
 
-    private ServoImplEx servo() {
-        ServoImplEx servo = mock(ServoImplEx.class, withSettings().stubOnly());
-        when(servo.getPwmRange()).thenReturn(PwmControl.PwmRange.defaultRange);
-        return servo;
+    private static ServoImplEx positionalServo(ServoControllerEx controller, int port) {
+        return new ServoImplEx(controller, port, new ServoConfigurationType()) {
+            @Override public String getDeviceName() { return "Simulated position servo"; }
+        };
     }
 
-    private static CRServoImplEx turretController(TurretServo servo) {
-        CRServoImplEx controller = mock(CRServoImplEx.class, withSettings().stubOnly());
+    private static CRServoImplEx continuousServo(ServoControllerEx controller, int port) {
+        return new CRServoImplEx(controller, port, new ServoConfigurationType()) {
+            @Override public String getDeviceName() { return "Simulated continuous servo"; }
+        };
+    }
+
+    private static void stopTurretServo(CRServoImplEx servo) {
+        servo.setDirection(DcMotorSimple.Direction.FORWARD);
+        servo.setPower(0);
+        servo.setPwmDisable();
+    }
+
+    private static ServoControllerEx servoController(ServoChannel... channels) {
+        ServoControllerEx controller = mock(ServoControllerEx.class, withSettings().stubOnly());
         doAnswer(call -> {
-            servo.direction = call.getArgument(0);
+            channels[call.<Integer>getArgument(0)].setPosition(call.getArgument(1));
             return null;
-        }).when(controller).setDirection(any(DcMotorSimple.Direction.class));
-        when(controller.getDirection()).thenAnswer(call -> servo.direction);
+        }).when(controller).setServoPosition(anyInt(), anyDouble());
+        when(controller.getServoPosition(anyInt()))
+                .thenAnswer(call -> channels[call.<Integer>getArgument(0)].commandedPosition());
         doAnswer(call -> {
-            double power = call.getArgument(0);
-            servo.shaftPower = Math.max(-1, Math.min(1, power)) * servo.directionSign();
+            channels[call.<Integer>getArgument(0)].setPulseWidth(call.getArgument(1));
             return null;
-        }).when(controller).setPower(anyDouble());
-        when(controller.getPower()).thenAnswer(call -> servo.shaftPower * servo.directionSign());
+        }).when(controller).setPulseWidth(anyInt(), anyDouble());
+        when(controller.getPulseWidth(anyInt())).thenAnswer(call -> channels[call.<Integer>getArgument(0)].pulseWidth);
+        doAnswer(call -> {
+            channels[call.<Integer>getArgument(0)].range = call.getArgument(1);
+            return null;
+        }).when(controller).setServoPwmRange(anyInt(), any(PwmControl.PwmRange.class));
+        when(controller.getServoPwmRange(anyInt())).thenAnswer(call -> channels[call.<Integer>getArgument(0)].range);
+        doAnswer(call -> {
+            channels[call.<Integer>getArgument(0)].enabled = true;
+            return null;
+        }).when(controller).setServoPwmEnable(anyInt());
+        doAnswer(call -> {
+            channels[call.<Integer>getArgument(0)].enabled = false;
+            return null;
+        }).when(controller).setServoPwmDisable(anyInt());
+        when(controller.isServoPwmEnabled(anyInt()))
+                .thenAnswer(call -> channels[call.<Integer>getArgument(0)].enabled);
+        doAnswer(call -> {
+            for (ServoChannel channel : channels) channel.enabled = true;
+            return null;
+        }).when(controller).pwmEnable();
+        doAnswer(call -> {
+            for (ServoChannel channel : channels) channel.enabled = false;
+            return null;
+        }).when(controller).pwmDisable();
+        when(controller.getPwmStatus()).thenAnswer(call -> {
+            boolean enabled = channels[0].enabled;
+            for (ServoChannel channel : channels) {
+                if (channel.enabled != enabled) return ServoController.PwmStatus.MIXED;
+            }
+            return enabled ? ServoController.PwmStatus.ENABLED : ServoController.PwmStatus.DISABLED;
+        });
+        when(controller.getConnectionInfo()).thenReturn("Simulated servo controller");
         return controller;
     }
 
-    private static final class TurretServo {
-        DcMotorSimple.Direction direction = DcMotorSimple.Direction.FORWARD;
-        double shaftPower;
+    private static final class ServoChannel {
+        private static final PwmControl.PwmRange REFERENCE_RANGE = PwmControl.PwmRange.defaultRange;
+        PwmControl.PwmRange range = REFERENCE_RANGE;
+        double pulseWidth;
+        boolean enabled;
 
-        int directionSign() {
-            return direction == DcMotorSimple.Direction.REVERSE ? -1 : 1;
+        ServoChannel(double initialPosition) {
+            setPosition(initialPosition);
+            enabled = false;
         }
 
-        void reset() {
-            direction = DcMotorSimple.Direction.FORWARD;
-            shaftPower = 0;
+        void setPosition(double position) {
+            setPulseWidth(range.usPulseLower + position * (range.usPulseUpper - range.usPulseLower));
+        }
+
+        void setPulseWidth(double width) {
+            if (!Double.isFinite(width)) throw new IllegalArgumentException("Invalid simulated servo pulse width");
+            pulseWidth = width;
+            enabled = true;
+        }
+
+        double commandedPosition() { return positionIn(range); }
+
+        // Mechanism geometry is calibrated against the stock range, even if the SDK command is rescaled.
+        double outputPosition() { return positionIn(REFERENCE_RANGE); }
+
+        double shaftPower() { return enabled ? outputPosition() * 2 - 1 : 0; }
+
+        private double positionIn(PwmControl.PwmRange limits) {
+            double position = (pulseWidth - limits.usPulseLower) / (limits.usPulseUpper - limits.usPulseLower);
+            return Math.max(0, Math.min(1, position));
         }
     }
 
@@ -735,7 +803,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         Logger.recordOutput("Biobuzz/Balls loaded", balls);
         Logger.recordOutput("Biobuzz/Turret angle (degrees)", Math.toDegrees(turretAngle));
         Logger.recordOutput("Biobuzz/Flywheel RPM", flywheel.getRPM());
-        Logger.recordOutput("Biobuzz/Blocker command", blocker);
+        Logger.recordOutput("Biobuzz/Blocker command", blockerCommand());
+        Logger.recordOutput("Biobuzz/Blocker PWM enabled", blockerServo.enabled);
         Logger.recordOutput("Biobuzz/Blocker position", physicalBlocker);
         Logger.recordOutput("Biobuzz/Shots", shots);
         Logger.recordOutput("Biobuzz/Moving shots", movingShots);

@@ -300,7 +300,7 @@ public final class Simulate {
 
         IllegalStateException failure = assertThrows(IllegalStateException.class, mode::stop);
         assertEquals(0.0, hardware.transfer.getPower(), 0.0);
-        assertEquals(0.24, hardware.blocker, 0.0);
+        assertEquals(0.24, hardware.blockerCommand(), 0.0);
         assertEquals(0.0, left.getPower(), 0.0);
         assertEquals(0.0, right.getPower(), 0.0);
         assertDriveNeutral();
@@ -460,7 +460,7 @@ public final class Simulate {
     private void assertFeedStopped() {
         assertEquals(0.0, hardware.intake.getPower(), 0.0);
         assertEquals(0.0, hardware.transfer.getPower(), 0.0);
-        assertEquals(0.24, hardware.blocker, 0.0);
+        assertEquals(0.24, hardware.blockerCommand(), 0.0);
     }
 
     private void runTeleopWithDriveAndShooterActive() throws Exception {
@@ -498,12 +498,12 @@ public final class Simulate {
         mode.gamepad2.square = true;
         tick();
         assertEquals(0.0, hardware.intake.getPower(), 0.0);
-        assertEquals(0.24, hardware.blocker, 0.0);
+        assertEquals(0.24, hardware.blockerCommand(), 0.0);
 
         mode.gamepad2.square = false;
         mode.gamepad2.cross = true;
         runUntil(() -> hardware.intake.getPower() > 0, 350);
-        assertEquals(0.43, hardware.blocker, 0.0);
+        assertEquals(0.43, hardware.blockerCommand(), 0.0);
     }
 
     @Test(timeout = 10000)
@@ -589,7 +589,7 @@ public final class Simulate {
         hardware.transfer.setLoad(30);
         mode.gamepad2.cross = true;
         runUntil(() -> hardware.intake.getPower() > 0 && hardware.transfer.isOverCurrent(), 1200);
-        assertEquals(0.43, hardware.blocker, 0.0);
+        assertEquals(0.43, hardware.blockerCommand(), 0.0);
         runUntil(() -> hardware.transfer.getPower() == 0.0, 600);
         assertFeedStopped();
     }

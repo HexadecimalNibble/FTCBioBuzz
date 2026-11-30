@@ -6,7 +6,10 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple.Direction;
 import com.qualcomm.robotcore.hardware.DigitalChannel;
+import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.hardware.ServoController;
+import com.qualcomm.robotcore.hardware.ServoImplEx;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver.DeviceStatus;
@@ -750,6 +753,77 @@ public final class SimBiobuzzHardwareTest {
         assertEquals(2, hardware.ballsLoaded());
     }
 
+    @Test public void disablingBlockerPwmStopsGateTravelUntilACommandReenablesIt() {
+        SimBiobuzzHardware hardware = readyToShoot(0);
+        ServoImplEx gate = hardware.get(ServoImplEx.class, "BlockerServo");
+        hardware.advancePhysics(0.02);
+        double pausedPosition = hardware.physicalBlocker;
+        gate.setPwmDisable();
+        hardware.advancePhysics(0.35);
+        assertEquals("The disabled gate should stop progressing toward its command",
+                pausedPosition, hardware.physicalBlocker, 1e-9);
+        assertEquals(0, hardware.shots);
+
+        gate.setPosition(Shooter.BLOCKER_RETRACTED_POSITION);
+        assertTrue(gate.isPwmEnabled());
+        hardware.advancePhysics(0.27);
+        assertEquals(1, hardware.shots);
+    }
+
+    @Test public void blockerUsesTheSdkDirectionAndScaleBeforeSendingPwm() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
+        ServoImplEx gate = hardware.get(ServoImplEx.class, "BlockerServo");
+        double low = PwmControl.PwmRange.defaultRange.usPulseLower;
+        double high = PwmControl.PwmRange.defaultRange.usPulseUpper;
+        gate.setPwmRange(new PwmControl.PwmRange(low, (low + high) / 2));
+        gate.setDirection(Servo.Direction.REVERSE);
+        gate.scaleRange(0.2, 0.6);
+        gate.setPosition(0.25);
+        assertEquals(0.25, gate.getPosition(), 1e-9);
+        assertEquals(low + (high - low) * 0.25, gate.getPulseWidth(), 1e-9);
+        hardware.advancePhysics(0.1);
+        assertEquals(0.25, hardware.physicalBlocker, 1e-9);
+    }
+
+    @Test public void disablingTurretPwmStopsTorqueUntilTheChannelIsEnabledAgain() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        CRServo left = hardware.get(CRServo.class, "LTurretServo");
+        PwmControl pwm = (PwmControl) left;
+        left.setPower(-0.5);
+        hardware.advancePhysics(0.1);
+        double angle = hardware.turretAngle;
+        assertTrue(angle > 0);
+        pwm.setPwmDisable();
+        hardware.advancePhysics(0.1);
+        assertEquals(angle, hardware.turretAngle, 1e-9);
+
+        pwm.setPwmEnable();
+        hardware.advancePhysics(0.1);
+        assertEquals(angle * 2, hardware.turretAngle, 1e-9);
+    }
+
+    @Test public void servoHubPwmOperationsAffectOnlyTheChannelsOnThatHub() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
+        ServoImplEx gate = hardware.get(ServoImplEx.class, "BlockerServo");
+        ServoImplEx led = hardware.get(ServoImplEx.class, "BackLED");
+        PwmControl turret = (PwmControl) hardware.get(CRServo.class, "LTurretServo");
+        gate.setPwmEnable();
+        turret.setPwmEnable();
+        led.setPwmEnable();
+        gate.setPwmDisable();
+        assertTrue(turret.isPwmEnabled());
+        assertEquals(ServoController.PwmStatus.MIXED, gate.getController().getPwmStatus());
+
+        gate.getController().pwmDisable();
+        assertFalse(turret.isPwmEnabled());
+        assertTrue(led.isPwmEnabled());
+        assertEquals(ServoController.PwmStatus.DISABLED, gate.getController().getPwmStatus());
+        gate.getController().pwmEnable();
+        assertTrue(gate.isPwmEnabled());
+        assertTrue(turret.isPwmEnabled());
+        assertEquals(ServoController.PwmStatus.ENABLED, gate.getController().getPwmStatus());
+    }
+
     @Test public void blockerFinishesClosingAfterRollersStop() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
         Servo gate = hardware.get(Servo.class, "BlockerServo");
@@ -760,7 +834,7 @@ public final class SimBiobuzzHardwareTest {
         gate.setPosition(Shooter.BLOCKER_ENGAGED_POSITION);
         hardware.resetAt(1_000_000_000L);
         hardware.prepareOpModeAt(false, 1_020_000_000L);
-        assertEquals(Shooter.BLOCKER_ENGAGED_POSITION, hardware.blocker, 0);
+        assertEquals(Shooter.BLOCKER_ENGAGED_POSITION, hardware.blockerCommand(), 0);
         assertEquals("The disabled simulation should advance the gate with all motors at rest",
                 0.3825, hardware.physicalBlocker, 1e-9);
         assertEquals(0, hardware.shots);
@@ -776,7 +850,7 @@ public final class SimBiobuzzHardwareTest {
         double closed = hardware.physicalBlocker;
         hardware.get(Servo.class, "BlockerServo").setPosition(Shooter.BLOCKER_RETRACTED_POSITION);
         hardware.advancePhysics(travelSeconds / 2);
-        assertEquals((closed + hardware.blocker) / 2, hardware.physicalBlocker, 1e-9);
+        assertEquals((closed + hardware.blockerCommand()) / 2, hardware.physicalBlocker, 1e-9);
     }
 
     @Test public void ballLoadBeginsRecoveringAtReleaseInsideThePhysicsStep() {

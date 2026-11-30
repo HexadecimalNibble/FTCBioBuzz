@@ -81,7 +81,7 @@ public final class SimFlywheelTraceTest {
         assertFalse(FlywheelCharacterization.record(flywheelMotor(hardware), hardware::getVoltage, time::get,
                 () -> time.get() < 1_600_000_000L, () -> {
                     if (time.get() >= 1_500_000_000L) {
-                        assertEquals(Shooter.BLOCKER_RETRACTED_POSITION, hardware.blocker, 0.0);
+                        assertEquals(Shooter.BLOCKER_RETRACTED_POSITION, hardware.blockerCommand(), 0.0);
                         assertEquals(1.0, hardware.transfer.getPower(), 0.0);
                     }
                     advance(hardware, time);
@@ -134,7 +134,7 @@ public final class SimFlywheelTraceTest {
         assertEquals(0.0, hardware.flywheel.getPower(), 0.0);
         assertEquals(0.0, hardware.intake.getPower(), 0.0);
         assertEquals(0.0, hardware.transfer.getPower(), 0.0);
-        assertEquals(Shooter.BLOCKER_ENGAGED_POSITION, hardware.blocker, 0.0);
+        assertEquals(Shooter.BLOCKER_ENGAGED_POSITION, hardware.blockerCommand(), 0.0);
     }
 
     private static void export(String filename, StringWriter csv) throws IOException {

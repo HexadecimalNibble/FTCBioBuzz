@@ -13,6 +13,7 @@ import dev.nextftc.units.degrees
 import dev.nextftc.units.rpm
 import com.qualcomm.robotcore.util.RobotLog
 import org.firstinspires.ftc.robotcore.external.Telemetry
+import org.firstinspires.ftc.robotcore.internal.system.AppUtil
 import org.firstinspires.ftc.teamcode.AllianceColor
 import org.firstinspires.ftc.teamcode.BioBuzzConstants
 import org.firstinspires.ftc.teamcode.RobotData
@@ -22,6 +23,8 @@ import org.firstinspires.ftc.teamcode.pedro.FastTeleop
 import org.firstinspires.ftc.teamcode.pedro.PedroConstants
 import org.firstinspires.ftc.teamcode.robot.BiobuzzRobot
 import org.firstinspires.ftc.teamcode.robot.HivePosition
+import java.io.File
+import java.io.IOException
 import java.util.Locale
 
 @NextTeleop(name = "Biobuzz Teleop")
@@ -45,6 +48,9 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
     else -> Profile.FAST_D2
   }
   private var timingRunId = 0L
+  private var shotTraceEnabled = false
+  private var traceToggleHeld = false
+  private var shotTrace: MovingShotTrace? = null
 
   lateinit var driverController: NewCommandGamepad
   lateinit var shooterController: NewCommandGamepad
@@ -92,6 +98,9 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
 
   override fun disabledPeriodic() {
     checkAndSetAllianceColor()
+    if (gamepad2.triangle && !traceToggleHeld) shotTraceEnabled = !shotTraceEnabled
+    traceToggleHeld = gamepad2.triangle
+    telemetry.addData("Moving-shot capture (gamepad 2 Triangle/Y)", if (shotTraceEnabled) "On" else "Off")
     if (useFastTeleop) {
       val change = when {
         gamepad1.dpadLeftWasPressed() -> -1
@@ -110,6 +119,7 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
       { if (started) follower.drivetrain.stop() },
       { if (started) robot.finishOpMode() },
       { PedroConstants.endBlaze(follower) },
+      ::saveShotTrace,
     )
     if (timingRunId != 0L) RobotLog.ii("BioBuzzBlazeTiming", "event=end run=$timingRunId")
   }
@@ -286,6 +296,16 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
     robot.shooter.poseSupplier = { if (PedroConstants.poseUsable(follower)) follower.pose() else null }
     robot.shooter.velocitySupplier = { follower.velocity() }
     timingRunId = System.nanoTime()
+    if (shotTraceEnabled) {
+      val trace = MovingShotTrace(timingRunId)
+      shotTrace = trace
+      robot.shooter.shotTraceObserver = { rpm, turretRadians ->
+        val now = System.nanoTime()
+        val poseUsable = PedroConstants.poseUsable(follower)
+        trace.record(now, if (poseUsable) follower.pose() else null,
+          if (poseUsable) follower.velocity() else null, turretRadians, rpm, robot.shotFeedCommandActive)
+      }
+    }
     RobotLog.ii("BioBuzzBlazeTiming", "event=start run=$timingRunId profile=${profile.name}")
 
 //    // Move hood to default position
@@ -293,6 +313,17 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
   }
 
   private fun canFeedShot(): Boolean = !robot.shooter.autoAlign || PedroConstants.poseUsable(follower)
+
+  private fun saveShotTrace() {
+    val trace = shotTrace ?: return
+    shotTrace = null
+    val directory = if (hardwareMap.appContext == null) File("build/sim-calibration") else AppUtil.ROBOT_DATA_DIR
+    try {
+      RobotLog.ii("BioBuzzMovingShot", "Trace saved to %s", trace.save(directory).absolutePath)
+    } catch (failure: IOException) {
+      RobotLog.ee("BioBuzzMovingShot", "Could not save trace. %s", failure.message)
+    }
+  }
 
   override fun periodic() {
     // Drive first so telemetry and turret work do not delay the current input.

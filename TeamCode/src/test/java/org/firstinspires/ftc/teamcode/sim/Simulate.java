@@ -29,11 +29,20 @@ import org.junit.Test;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -217,6 +226,75 @@ public final class Simulate {
     @Test(timeout = 15000)
     public void blueTeleopMovingShotReachesItsSelectedCell() throws Exception {
         verifyMovingShot(true);
+    }
+
+    @Test(timeout = 15000)
+    public void teleopCaptureSavesMovingShotSamplesAfterStop() throws Exception {
+        Set<Path> before = movingShotTraceFiles();
+        enableMovingShotScenario();
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.gamepad2.triangle = true;
+        mode.init_loop();
+        mode.gamepad2.triangle = false;
+        mode.init_loop();
+        mode.start();
+
+        mode.gamepad2.triangle = true;
+        mode.gamepad1.left_stick_x = -0.22f;
+        runUntil(() -> hardware.flywheel.getRPM() > 1400 && hardware.drive.getVelocity().magnitude() > 5, 2500);
+        mode.gamepad2.triangle = false;
+        mode.gamepad2.cross = true;
+        tick();
+        tick();
+        tick();
+        assertTrue(hardware.transfer.getPower() > 0);
+        hardware.overrideFlywheelEncoder(Double.NaN);
+        tick();
+        tick();
+        assertEquals("Capture must buffer the samples until STOP", before, movingShotTraceFiles());
+
+        mode.stop();
+        assertOutputsNeutral();
+        Set<Path> saved = movingShotTraceFiles();
+        saved.removeAll(before);
+        assertEquals("STOP should save exactly one moving-shot CSV", 1, saved.size());
+        Path trace = saved.iterator().next();
+        try {
+            List<String> lines = Files.readAllLines(trace, StandardCharsets.UTF_8);
+            List<String> header = Arrays.asList(lines.get(0).split(","));
+            int velocity = header.indexOf("field_vy_inches_per_second");
+            int bearing = header.indexOf("turret_bearing_degrees");
+            int rpm = header.indexOf("flywheel_rpm");
+            int feeding = header.indexOf("feed_command_active");
+            assertTrue(velocity >= 0 && bearing >= 0 && rpm >= 0 && feeding >= 0);
+            boolean movingFeed = false;
+            boolean missingRpmAfterFeed = false;
+            double lastTime = -1;
+            for (String line : lines.subList(1, lines.size())) {
+                String[] sample = line.split(",", -1);
+                double time = Double.parseDouble(sample[0]);
+                assertTrue("Sample times should increase", time > lastTime);
+                lastTime = time;
+                if (sample[rpm].isEmpty() && movingFeed) {
+                    missingRpmAfterFeed = true;
+                } else if (!sample[rpm].isEmpty() && sample[feeding].equals("1")
+                        && Math.abs(Double.parseDouble(sample[velocity])) > 5) {
+                    movingFeed |= Double.parseDouble(sample[rpm]) > 0 && Double.isFinite(Double.parseDouble(sample[bearing]));
+                }
+            }
+            assertTrue("Capture must include coherent motion, bearing, and RPM during feed", movingFeed);
+            assertTrue("Feedback lost during the shot should be captured as unavailable", missingRpmAfterFeed);
+        } finally {
+            Files.delete(trace);
+        }
+    }
+
+    private static Set<Path> movingShotTraceFiles() throws IOException {
+        Path directory = Paths.get("build", "sim-calibration");
+        if (!Files.isDirectory(directory)) return new HashSet<>();
+        try (Stream<Path> files = Files.list(directory)) {
+            return files.filter(file -> file.getFileName().toString().startsWith("MovingShot_")).collect(Collectors.toSet());
+        }
     }
 
     @Test public void stopAdvancesTheLastPoweredIntervalBeforeClearingOutputs() {

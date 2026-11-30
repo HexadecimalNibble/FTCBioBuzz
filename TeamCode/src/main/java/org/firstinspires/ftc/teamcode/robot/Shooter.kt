@@ -171,6 +171,7 @@ class Shooter : Mechanism {
   private var shooterPIDOn = false
   private var movingShotSolutionAvailable = false
   private val movingShotUsesMeasuredRpm get() = shootOnMoveEnabled && projectileReferenceFlywheelRpm > 0.0
+  internal var shotTraceObserver: ((rpm: Double?, turretRadians: Double?) -> Unit)? = null
   var nativeTeleop: FastTeleop? = null
   var shooterPidUpdates = 0L
     private set
@@ -186,6 +187,7 @@ class Shooter : Mechanism {
   }
 
   fun stopControl() {
+    shotTraceObserver = null
     nativeTeleop = null
     autoAlign = false
     movingShotSolutionAvailable = false
@@ -611,5 +613,9 @@ class Shooter : Mechanism {
       shooterMotor1.throttle = 0.0
     }
     // endregion
+    shotTraceObserver?.invoke(
+      motorVelocity?.into(RotationsPerMinute) ?: fast?.freshShooterRpm(),
+      totalTurretAngle.baseUnitMagnitude.takeIf { turretFeedbackReady },
+    )
   }
 }

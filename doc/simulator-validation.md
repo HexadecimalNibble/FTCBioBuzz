@@ -340,6 +340,22 @@ unmodeled. The recorded entries are geometric checks.
 
 ### Check a separate moving shot
 
+To capture feedback during a paired run, press gamepad 2 **Triangle/Y**
+during **Biobuzz Teleop** INIT to turn on **Moving-shot capture**. Release
+the button before START and drive and shoot with the normal controls.
+On STOP, the Control Hub saves `MovingShot_*.csv` in the SDK robot data
+directory. The `BioBuzzMovingShot` Robot Controller log entry gives the
+full path. On desktop the file goes to `TeamCode/build/sim-calibration`.
+
+Each row has elapsed time from Teleop control startup, field pose and velocity, the
+controller's estimate of turret bearing, sampled flywheel RPM, and the
+feed command state. The buffer records at most 100 samples per second for
+the first 150 seconds and writes the file after sending the shutdown commands.
+Unavailable feedback appears as a blank. Use the feed command to locate
+the shot window. To select the release sample, identify when the ball
+leaves the launcher in footage synchronized to the capture timebase.
+Keep the synchronization uncertainty with the measured values.
+
 Fit the launcher from stationary footage, then record a separate moving
 shot with the same launcher geometry. Track the ball center in a
 calibrated field frame with two synchronized camera views or another 3D

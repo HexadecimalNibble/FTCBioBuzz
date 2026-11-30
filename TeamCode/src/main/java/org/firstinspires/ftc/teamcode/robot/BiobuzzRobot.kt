@@ -17,6 +17,8 @@ class BiobuzzRobot : NextRobot {
   val intake: Intake = Intake()
   val transfer: Transfer = Transfer()
   val shooter: Shooter = Shooter()
+  internal var shotFeedCommandActive = false
+    private set
 
   override val mechanisms = setOf(intake, transfer, shooter)
 
@@ -51,6 +53,7 @@ class BiobuzzRobot : NextRobot {
       shooter.disengageBlocker()
       intake.startIntake()
       transfer.startTransfer()
+      shotFeedCommandActive = true
       val started = System.nanoTime()
       var overCurrent = false
       waitUntil {
@@ -69,6 +72,7 @@ class BiobuzzRobot : NextRobot {
     intake.intakeMotorOverCurrent() || (transfer.transferMotorRunning && transfer.transferMotorOverCurrent())
 
   fun stopFeeding() {
+    shotFeedCommandActive = false
     StopActions.runAll(intake::stopIntake, transfer::stopTransfer, shooter::engageBlocker)
   }
 

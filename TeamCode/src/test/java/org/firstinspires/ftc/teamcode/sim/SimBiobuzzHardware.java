@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.sim;
 
 import com.qualcomm.robotcore.hardware.AnalogInput;
+import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.CRServoImplEx;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorControllerEx;
@@ -8,6 +9,7 @@ import com.qualcomm.robotcore.hardware.DcMotorImplEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.DigitalChannel;
 import com.qualcomm.robotcore.hardware.PwmControl;
+import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.ServoController;
 import com.qualcomm.robotcore.hardware.ServoControllerEx;
 import com.qualcomm.robotcore.hardware.ServoImplEx;
@@ -102,8 +104,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private final ServoChannel leftTurret = new ServoChannel(0.5);
     private final ServoChannel rightTurret = new ServoChannel(0.5);
     private final ServoChannel blockerServo = new ServoChannel(BLOCKER_CLOSED_POSITION);
-    private final CRServoImplEx leftTurretSdk;
-    private final CRServoImplEx rightTurretSdk;
+    private final ServoControllerEx servoHub;
+    private final ServoControllerEx controlHubServos;
     private long runNumber;
     double turretAngle;
     double physicalBlocker = BLOCKER_CLOSED_POSITION;
@@ -208,16 +210,16 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         registerWheel(config.backLeftMotorName, 1, -1, () -> 0);
         registerWheel(config.frontRightMotorName, 2, 1, () -> 0);
         registerWheel(config.backRightMotorName, 3, 1, () -> 0);
-        ServoControllerEx servoHub = servoController(new ServoChannel(0), blockerServo,
+        servoHub = servoController(new ServoChannel(0), blockerServo,
                 new ServoChannel(0), new ServoChannel(0), rightTurret, leftTurret);
-        ServoControllerEx controlHubServos = servoController(new ServoChannel(0), new ServoChannel(0),
+        controlHubServos = servoController(new ServoChannel(0), new ServoChannel(0),
                 new ServoChannel(0), new ServoChannel(0), new ServoChannel(0), new ServoChannel(0));
         register("FlowerIntakeServo", positionalServo(servoHub, 0));
         register("BlockerServo", positionalServo(servoHub, 1));
         register("HoodServo", positionalServo(servoHub, 2));
         register("BackLED", positionalServo(controlHubServos, 5));
-        rightTurretSdk = register("RTurretServo", continuousServo(servoHub, 4));
-        leftTurretSdk = register("LTurretServo", continuousServo(servoHub, 5));
+        register("RTurretServo", continuousServo(servoHub, 4));
+        register("LTurretServo", continuousServo(servoHub, 5));
         register("TurretServoEncoder1", encoder(3.2633));
         register("TurretServoEncoder2", encoder(3.3));
         DigitalChannel sensor = mock(DigitalChannel.class, withSettings().stubOnly());
@@ -243,6 +245,11 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             disabledSinceNanos = null;
             lastUpdateNanos = now;
         }
+        // The FTC OpMode manager resets hub configuration before resetting individual SDK devices.
+        servoHub.resetDeviceConfigurationForOpMode();
+        controlHubServos.resetDeviceConfigurationForOpMode();
+        for (Servo servo : getAll(Servo.class)) servo.resetDeviceConfigurationForOpMode();
+        for (CRServo servo : getAll(CRServo.class)) servo.resetDeviceConfigurationForOpMode();
         pinpoint.allowAutoPlacement(autonomous);
         runNumber++;
         if (autonomous) {
@@ -275,8 +282,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         // Reset controls without clearing position, momentum, or encoder travel.
         for (Wheel wheel : wheels) wheel.clearCommand();
         for (Runnable stop : stopMechanismMotors) stop.run();
-        stopTurretServo(leftTurretSdk);
-        stopTurretServo(rightTurretSdk);
+        servoHub.pwmDisable();
+        controlHubServos.pwmDisable();
         lastUpdateNanos = 0;
         deltaTime = 0;
         if (disabledSinceNanos == null) disabledSinceNanos = now;
@@ -676,12 +683,6 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         };
     }
 
-    private static void stopTurretServo(CRServoImplEx servo) {
-        servo.setDirection(DcMotorSimple.Direction.FORWARD);
-        servo.setPower(0);
-        servo.setPwmDisable();
-    }
-
     private static ServoControllerEx servoController(ServoChannel... channels) {
         ServoControllerEx controller = mock(ServoControllerEx.class, withSettings().stubOnly());
         doAnswer(call -> {
@@ -718,6 +719,11 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             for (ServoChannel channel : channels) channel.enabled = false;
             return null;
         }).when(controller).pwmDisable();
+        doAnswer(call -> {
+            for (ServoChannel channel : channels) channel.range = PwmControl.PwmRange.defaultRange;
+            controller.pwmDisable();
+            return null;
+        }).when(controller).resetDeviceConfigurationForOpMode();
         when(controller.getPwmStatus()).thenAnswer(call -> {
             boolean enabled = channels[0].enabled;
             for (ServoChannel channel : channels) {

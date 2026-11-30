@@ -4,12 +4,17 @@ import com.qualcomm.robotcore.hardware.Gamepad;
 import org.codeblooded.ftcodesim.input.Keys;
 import org.codeblooded.ftcodesim.simulator.FTCodeSim;
 import org.psilynx.psikit.core.LogTable;
+import org.psilynx.psikit.core.rlog.RLOGDecoder;
 import org.psilynx.psikit.core.rlog.RLOGEncoder;
+import org.psilynx.psikit.core.wpi.math.Pose2d;
+import org.psilynx.psikit.core.wpi.math.Rotation2d;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import java.io.InputStream;
+import java.io.DataInputStream;
+import java.io.OutputStream;
 import java.lang.reflect.Modifier;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -26,6 +31,7 @@ import java.util.jar.JarInputStream;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -41,6 +47,61 @@ public final class DriverStationReplayTest {
         writeRun(logs.resolve("AutonomousMode_log_20261127_133000_000.rlog"), false);
         Files.createFile(logs.resolve("AutonomousMode_log_20261127_140000_000.rlog"));
         assertEquals(latest, AutoRecordings.latest(logs).get());
+    }
+
+    @Test public void autoPlaybackStartsAtThePlacedRobotAndEndsAtStop() throws Exception {
+        Path source = temporary.newFile("full-auto.rlog").toPath();
+        Path replay = temporary.newFile("started-auto.rlog").toPath();
+        String poseKey = "RealOutputs/Mecanum/position ftc coords (m)";
+        String startedKey = "RealOutputs/OpModeControls/isStarted";
+        String stoppedKey = "RealOutputs/OpModeControls/isStopped";
+        Pose2d startPose = new Pose2d(1, 2, new Rotation2d());
+        Pose2d finalPose = new Pose2d(1, 2.3, new Rotation2d());
+        RLOGEncoder encoder = new RLOGEncoder();
+        try (OutputStream output = Files.newOutputStream(source)) {
+            LogTable row = new LogTable(1);
+            row.put(poseKey, new Pose2d());
+            row.put("RealOutputs/Field", "BIOBUZZ");
+            row.put(startedKey, false);
+            row.put(stoppedKey, false);
+            writeFrame(output, encoder, row);
+            row.setTimestamp(3);
+            row.put(poseKey, startPose);
+            writeFrame(output, encoder, row);
+            row.setTimestamp(4);
+            row.put(startedKey, true);
+            writeFrame(output, encoder, row);
+            row.setTimestamp(4.5);
+            row.put(poseKey, finalPose);
+            row.put(stoppedKey, true);
+            writeFrame(output, encoder, row);
+            row.setTimestamp(5);
+            row.put(poseKey, new Pose2d());
+            writeFrame(output, encoder, row);
+        }
+
+        byte[] original = Files.readAllBytes(source);
+        AutoRecordings.writeStartedReplay(source, replay);
+        RLOGDecoder decoder = new RLOGDecoder();
+        try (DataInputStream input = new DataInputStream(Files.newInputStream(replay))) {
+            LogTable first = decoder.decodeTable(input);
+            assertEquals(0, first.getTimestamp(), 0);
+            assertTrue(first.get(startedKey, false));
+            assertEquals(startPose, first.get(poseKey, Pose2d.struct, new Pose2d()));
+            assertEquals("BIOBUZZ", first.get("RealOutputs/Field", ""));
+
+            LogTable last = decoder.decodeTable(input);
+            assertEquals(0.5, last.getTimestamp(), 0);
+            assertTrue(last.get(stoppedKey, false));
+            assertEquals(finalPose, last.get(poseKey, Pose2d.struct, new Pose2d()));
+            assertNull(decoder.decodeTable(input));
+        }
+        assertTrue(Arrays.equals(original, Files.readAllBytes(source)));
+    }
+
+    private static void writeFrame(OutputStream output, RLOGEncoder encoder, LogTable row) throws Exception {
+        encoder.encodeTable(LogTable.clone(row), true);
+        output.write(encoder.getOutput().array());
     }
 
     private static void writeRun(Path log, boolean started) throws Exception {

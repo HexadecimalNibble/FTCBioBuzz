@@ -71,8 +71,9 @@ public final class DriverStationReplay {
             }
 
             Path log = auto.get();
+            Path replay = AutoRecordings.prepareReplay(log);
             try {
-                openReplay(log);
+                openReplay(replay);
             } catch (IOException | UnsupportedOperationException error) {
                 Object[] options = {"Show Log", "Get AdvantageScope", "Close"};
                 int choice = JOptionPane.showOptionDialog(station,

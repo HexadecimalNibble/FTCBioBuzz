@@ -118,6 +118,7 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
     if (Thread.currentThread().isInterrupted) return
     started = true
     robot.shooter.initSystem()
+    robot.shooter.engageBlocker()
     if (profile.depth > 0) {
       fastTeleop = FastTeleop.prepare(hardwareMap, follower, profile.depth, profile.refill)
     }

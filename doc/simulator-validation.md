@@ -29,11 +29,18 @@ odometry leaves the chassis in place.
 Teleop takes the live Pinpoint pose across the transition without recalibrating
 the IMU. The handoff test moves the chassis between Auto STOP and Teleop INIT,
 then checks that Teleop sees that movement.
+`Open Last Auto` opens a temporary replay covering START through STOP.
+This starts at the selected Auto pose and skips the placement that happens
+during INIT. The original recording retains the full setup timeline.
 STOP clears the simulated output commands while preserving chassis momentum,
 flywheel spin and encoder counts. The simulator advances the disabled
 interval before the next INIT reads Pinpoint. It uses the modeled zero-power
 behavior and caps catch-up at 30 seconds. Disabled coasting on the hubs still
 needs a measured run.
+STOP also disables PWM on both modeled servo controllers. User OpMode INIT
+restores their default PWM ranges and the SDK servo direction and scaling
+before user code runs. The modeled mechanism poses persist, and Teleop START
+commands the blocker closed. [FTC servo behavior at OpMode STOP](https://ftc-docs.firstinspires.org/en/latest/tech_tips/tech-tips/tech-tip-using-servos/tech-tip-using-servos.html)
 Pinpoint calibrates when powered on, and the manufacturer specifies that the
 robot must be stationary during the roughly 250 ms calibration. The desktop
 starts with an already powered device. An explicit calibration request

@@ -824,24 +824,65 @@ public final class SimBiobuzzHardwareTest {
         assertEquals(ServoController.PwmStatus.ENABLED, gate.getController().getPwmStatus());
     }
 
-    @Test public void blockerFinishesClosingAfterRollersStop() {
+    @Test public void blockerStopsAtOpModeStopAndResumesOnTheNextCommand() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
-        Servo gate = hardware.get(Servo.class, "BlockerServo");
+        ServoImplEx gate = hardware.get(ServoImplEx.class, "BlockerServo");
         gate.setPosition(Shooter.BLOCKER_RETRACTED_POSITION);
         hardware.advancePhysics(0.08);
         assertEquals(Shooter.BLOCKER_RETRACTED_POSITION, hardware.physicalBlocker, 1e-9);
 
         gate.setPosition(Shooter.BLOCKER_ENGAGED_POSITION);
+        hardware.advancePhysics(0.02);
+        double positionAtStop = hardware.physicalBlocker;
+        assertEquals(0.3825, positionAtStop, 1e-9);
         hardware.resetAt(1_000_000_000L);
-        hardware.prepareOpModeAt(false, 1_020_000_000L);
+        assertFalse(gate.isPwmEnabled());
+        hardware.prepareOpModeAt(false, 1_250_000_000L);
+        assertFalse(gate.isPwmEnabled());
         assertEquals(Shooter.BLOCKER_ENGAGED_POSITION, hardware.blockerCommand(), 0);
-        assertEquals("The disabled simulation should advance the gate with all motors at rest",
-                0.3825, hardware.physicalBlocker, 1e-9);
+        assertEquals(positionAtStop, hardware.physicalBlocker, 1e-9);
         assertEquals(0, hardware.shots);
 
+        gate.setPosition(Shooter.BLOCKER_ENGAGED_POSITION);
         hardware.advancePhysics(0.08);
         assertEquals(Shooter.BLOCKER_ENGAGED_POSITION, hardware.physicalBlocker, 0);
         assertEquals(3, hardware.ballsLoaded());
+    }
+
+    @Test public void opModeInitRestoresServoDefaultsWithoutMovingTheMechanisms() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
+        ServoImplEx gate = hardware.get(ServoImplEx.class, "BlockerServo");
+        ServoImplEx led = hardware.get(ServoImplEx.class, "BackLED");
+        CRServo turret = hardware.get(CRServo.class, "LTurretServo");
+        PwmControl.PwmRange testRange = new PwmControl.PwmRange(800, 2200);
+        gate.setDirection(Servo.Direction.REVERSE);
+        gate.scaleRange(0.2, 0.6);
+        gate.setPwmRange(testRange);
+        gate.setPosition(1);
+        led.setPwmRange(testRange);
+        led.setPosition(0.5);
+        turret.setDirection(Direction.REVERSE);
+        turret.setPower(0.5);
+        hardware.advancePhysics(0.01);
+        double gatePosition = hardware.physicalBlocker;
+        double turretAngle = hardware.turretAngle;
+        double gatePulse = gate.getPulseWidth();
+
+        hardware.prepareOpModeAt(false, 1_000_000_000L);
+
+        assertEquals(Servo.Direction.FORWARD, gate.getDirection());
+        assertEquals(Direction.FORWARD, turret.getDirection());
+        assertEquals(PwmControl.PwmRange.defaultRange, gate.getPwmRange());
+        assertEquals(PwmControl.PwmRange.defaultRange, led.getPwmRange());
+        assertFalse(gate.isPwmEnabled());
+        assertFalse(led.isPwmEnabled());
+        assertFalse(((PwmControl) turret).isPwmEnabled());
+        assertEquals(gatePulse, gate.getPulseWidth(), 0);
+        hardware.advancePhysics(0.1);
+        assertEquals(gatePosition, hardware.physicalBlocker, 0);
+        assertEquals(turretAngle, hardware.turretAngle, 0);
+        gate.setPosition(Shooter.BLOCKER_ENGAGED_POSITION);
+        assertEquals(Shooter.BLOCKER_ENGAGED_POSITION, hardware.blockerCommand(), 0);
     }
 
     @Test public void blockerUsesTheConfiguredTravelTime() {

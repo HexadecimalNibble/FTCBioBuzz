@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotorControllerEx;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Gamepad;
+import com.qualcomm.robotcore.hardware.ServoImplEx;
 import org.codeblooded.ftcodesim.ascope.SeasonField;
 import org.codeblooded.ftcodesim.ascope.boundaries.MotionVector;
 import org.codeblooded.ftcodesim.hardware.devices.SimTelemetry;
@@ -155,6 +156,28 @@ public final class Simulate {
     @Test(timeout = 35000)
     public void hiveUpRed() throws Exception {
         runAuto(RobotAuto.HiveUp, false);
+    }
+
+    @Test(timeout = 10000)
+    public void teleopStartClosesABlockerLeftOpenByThePreviousOpMode() throws Exception {
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        ServoImplEx gate = hardware.get(ServoImplEx.class, "BlockerServo");
+        gate.setPosition(Shooter.BLOCKER_RETRACTED_POSITION);
+        double travelTime = Double.parseDouble(System.getProperty("biobuzz.simBlockerTravelSeconds", "0.08"));
+        hardware.advancePhysics(travelTime + 0.02);
+        assertEquals(Shooter.BLOCKER_RETRACTED_POSITION, hardware.physicalBlocker, 1e-9);
+
+        mode.stop();
+        hardware.reset();
+        startMode(new SimNextOpMode.TeleopMode());
+        assertFalse(gate.isPwmEnabled());
+        assertEquals(Shooter.BLOCKER_RETRACTED_POSITION, hardware.physicalBlocker, 1e-9);
+
+        mode.start();
+        assertTrue("Teleop must re-enable PWM with a close command", gate.isPwmEnabled());
+        hardware.advancePhysics(travelTime + 0.02);
+        assertEquals(Shooter.BLOCKER_ENGAGED_POSITION, hardware.physicalBlocker, 1e-9);
     }
 
     @Test(timeout = 10000)

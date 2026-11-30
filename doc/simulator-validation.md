@@ -64,6 +64,12 @@ The desktop turret model applies both servo commands and their configured SDK
 directions. Its coupling assumes equal effort from the two servos. A ball
 still in flight when Teleop starts can finish its flight, and the Teleop hit
 counter only includes shots launched during Teleop.
+The moving-shot tests require a shot launched while moving to reach the
+selected cell for each alliance. AdvantageScope reports hits per cell.
+The simulator's planar cell centers are fixed independently of the robot's
+aim coordinates. Physical scoring also depends on cell height and which
+side of the HIVE is tipped up. Those effects are outside the planar model.
+[FIRST BIOBUZZ arena manual](https://ftc-resources.firstinspires.org/ftc/game/manual-09)
 Simulated balls travel at the slower of the intake and transfer roller
 speeds. This makes spin-up, reversal, and reduced power affect collection and
 feed timing. A paused path retains its partial travel, including across

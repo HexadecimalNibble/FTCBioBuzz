@@ -21,6 +21,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
 import org.firstinspires.ftc.teamcode.robot.Shooter;
+import org.firstinspires.ftc.teamcode.robot.HivePosition;
 import org.junit.Test;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
@@ -365,6 +366,15 @@ public final class SimBiobuzzHardwareTest {
         assertEquals("The intake should collect the ball after reaching it", 3, hardware.ballsLoaded());
     }
 
+    @Test public void stationaryShotIntoOneCellDoesNotRegisterForAnotherCell() {
+        SimBiobuzzHardware hardware = readyToShoot(0);
+        hardware.drive.setPosition(new MotionVector(15, 86, 0));
+        ticksUntilHit(1, hardware);
+        assertEquals(1, hardware.hitsAt(HivePosition.RedNonAudience));
+        assertEquals(0, hardware.hitsAt(HivePosition.RedAudience));
+        assertEquals(0, hardware.movingHitsAt(HivePosition.RedNonAudience));
+    }
+
     @Test public void projectileInFlightDoesNotScoreForTheNextOpMode() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware();
         hardware.prepareOpMode(true);
@@ -383,6 +393,7 @@ public final class SimBiobuzzHardwareTest {
         hardware.advancePhysics(0.5);
         assertEquals(0, hardware.shots);
         assertEquals("A shot launched in Auto should not count as a Teleop hit", 0, hardware.hits);
+        assertEquals(0, hardware.hitsAt(HivePosition.RedAudience));
     }
 
     @Test public void brieflyClosingTheBlockerPausesAnInProgressShot() {

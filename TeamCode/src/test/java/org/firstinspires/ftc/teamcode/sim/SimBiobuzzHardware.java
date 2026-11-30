@@ -29,6 +29,7 @@ import org.psilynx.psikit.core.wpi.math.Pose2d;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -50,6 +51,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     static final double REFERENCE_SHOT_RPM = 2300.0;
     private static final double TURRET_OFFSET = -28.0 / 25.4;
     private static final double HIVE_RADIUS = 4.0;
+    // Nominal planar field targets in Pedro inches. Keep these independent of Shooter's aim settings.
+    private static final Map<HivePosition, Vector2D> HIVE_CENTERS = hiveCenters();
     private static final double FIELD_SIZE_INCHES = 141.5;
     // Approximate pickup window around the center of the front intake.
     private static final double INTAKE_HALF_WIDTH_INCHES = 4.5;
@@ -74,6 +77,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private double deltaTime;
     private double droppedPhysicsSeconds;
     private final List<Projectile> projectiles = new ArrayList<>();
+    private final Map<HivePosition, Integer> hiveHits = new EnumMap<>(HivePosition.class);
+    private final Map<HivePosition, Integer> movingHiveHits = new EnumMap<>(HivePosition.class);
     private final List<Vector2D> startingFieldBalls = new ArrayList<>();
     private final List<Vector2D> fieldBalls = new ArrayList<>();
     private final TurretServo leftTurret = new TurretServo();
@@ -214,6 +219,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             transitAction = FeedAction.NONE;
         }
         shots = movingShots = hits = 0;
+        hiveHits.clear();
+        movingHiveHits.clear();
         droppedPhysicsSeconds = 0;
     }
 
@@ -279,6 +286,14 @@ final class SimBiobuzzHardware extends SimHardwareMap {
 
     int ballsLoaded() {
         return balls;
+    }
+
+    int hitsAt(HivePosition cell) {
+        return hiveHits.getOrDefault(cell, 0);
+    }
+
+    int movingHitsAt(HivePosition cell) {
+        return movingHiveHits.getOrDefault(cell, 0);
     }
 
     @Override public void update() {
@@ -468,6 +483,10 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         Logger.recordOutput("Biobuzz/Shots", shots);
         Logger.recordOutput("Biobuzz/Moving shots", movingShots);
         Logger.recordOutput("Biobuzz/Hive hits", hits);
+        for (HivePosition cell : HIVE_CENTERS.keySet()) {
+            Logger.recordOutput("Biobuzz/Hits by cell/" + cell.name(), hitsAt(cell));
+            Logger.recordOutput("Biobuzz/Moving hits by cell/" + cell.name(), movingHitsAt(cell));
+        }
     }
 
     private FeedAction feedAction(double intakeSpeed, double transferSpeed) {
@@ -535,6 +554,15 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         FeedAction(double fullSpeedSeconds) { this.fullSpeedSeconds = fullSpeedSeconds; }
     }
 
+    private static Map<HivePosition, Vector2D> hiveCenters() {
+        Map<HivePosition, Vector2D> centers = new EnumMap<>(HivePosition.class);
+        centers.put(HivePosition.RedAudience, Vector2D.cartesian(58, 54));
+        centers.put(HivePosition.RedNonAudience, Vector2D.cartesian(58, 86));
+        centers.put(HivePosition.BlueAudience, Vector2D.cartesian(84, 54));
+        centers.put(HivePosition.BlueNonAudience, Vector2D.cartesian(84, 86));
+        return centers;
+    }
+
     private void launch() {
         MotionVector pose = drive.getPosition();
         MotionVector velocity = drive.getVelocity();
@@ -546,12 +574,13 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         double launchSpeed = PROJECTILE_SPEED * rpmBeforeShot / REFERENCE_SHOT_RPM;
         double vx = velocity.x - velocity.theta * offsetY + launchSpeed * Math.cos(bearing);
         double vy = velocity.y + velocity.theta * offsetX + launchSpeed * Math.sin(bearing);
-        projectiles.add(new Projectile(pose.x + offsetX, pose.y + offsetY, vx, vy, runNumber));
+        boolean moving = Math.hypot(velocity.x, velocity.y) > 1 || Math.abs(velocity.theta) > 0.1;
+        projectiles.add(new Projectile(pose.x + offsetX, pose.y + offsetY, vx, vy, runNumber, moving));
         if (flywheelShotDropRpm > 0) {
             FlywheelState.setRpm(flywheel, Math.max(0.0, rpmBeforeShot - flywheelShotDropRpm));
         }
         shots++;
-        if (Math.hypot(velocity.x, velocity.y) > 1 || Math.abs(velocity.theta) > 0.1) movingShots++;
+        if (moving) movingShots++;
     }
 
     private static final class FlywheelState {
@@ -583,9 +612,14 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             ball.x += ball.vx * seconds;
             ball.y += ball.vy * seconds;
             ball.age += seconds;
-            for (HivePosition hive : HivePosition.values()) {
-                if (Math.hypot(ball.x - hive.getPose().x(), ball.y - hive.getPose().y()) <= HIVE_RADIUS) {
-                    if (ball.launchRun == runNumber) hits++;
+            for (Map.Entry<HivePosition, Vector2D> cell : HIVE_CENTERS.entrySet()) {
+                Vector2D target = cell.getValue();
+                if (Math.hypot(ball.x - target.x(), ball.y - target.y()) <= HIVE_RADIUS) {
+                    if (ball.launchRun == runNumber) {
+                        hits++;
+                        hiveHits.merge(cell.getKey(), 1, Integer::sum);
+                        if (ball.launchedWhileMoving) movingHiveHits.merge(cell.getKey(), 1, Integer::sum);
+                    }
                     ball.age = 2;
                     break;
                 }
@@ -607,13 +641,15 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         double x, y, age;
         final double vx, vy;
         final long launchRun;
+        final boolean launchedWhileMoving;
 
-        Projectile(double x, double y, double vx, double vy, long launchRun) {
+        Projectile(double x, double y, double vx, double vy, long launchRun, boolean launchedWhileMoving) {
             this.x = x;
             this.y = y;
             this.vx = vx;
             this.vy = vy;
             this.launchRun = launchRun;
+            this.launchedWhileMoving = launchedWhileMoving;
         }
     }
 }

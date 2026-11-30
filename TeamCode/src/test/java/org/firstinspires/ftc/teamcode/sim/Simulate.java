@@ -18,6 +18,7 @@ import org.firstinspires.ftc.teamcode.opmodes.Auto;
 import org.firstinspires.ftc.teamcode.opmodes.RobotAuto;
 import org.firstinspires.ftc.teamcode.opmodes.Teleop;
 import org.firstinspires.ftc.teamcode.pathing.RustPaths;
+import org.firstinspires.ftc.teamcode.robot.HivePosition;
 import org.firstinspires.ftc.teamcode.robot.Shooter;
 import org.ftcbiobuzz.pedro.PedroNativeLibrary;
 import org.junit.After;
@@ -178,10 +179,25 @@ public final class Simulate {
 
     @Test(timeout = 15000)
     public void teleopFiresWhileDrivingWithVelocityCompensation() throws Exception {
+        verifyMovingShot(false);
+    }
+
+    @Test(timeout = 15000)
+    public void blueTeleopMovingShotReachesItsSelectedCell() throws Exception {
+        verifyMovingShot(true);
+    }
+
+    private void verifyMovingShot(boolean blue) throws Exception {
         enableMovingShotScenario();
+        if (blue) {
+            hardware = new SimBiobuzzHardware();
+            hardware.drive.setPosition(new MotionVector(107.5, 106.5, Math.PI));
+            hardware.pinpoint.update();
+        }
         startMode(new SimNextOpMode.TeleopMode());
         Gamepad alliance = new Gamepad();
-        alliance.right_bumper = true;
+        alliance.left_bumper = blue;
+        alliance.right_bumper = !blue;
         press(alliance);
         mode.start();
         SimNextOpMode.Keyboard keyboard = new SimNextOpMode.Keyboard();
@@ -189,6 +205,8 @@ public final class Simulate {
         tick();
         mode.gamepad1.fromByteArray(keyboard.getByteArray(Collections.emptySet()));
         Shooter shooter = mode.robot.getShooter();
+        HivePosition expectedCell = blue ? HivePosition.BlueNonAudience : HivePosition.RedAudience;
+        assertEquals(expectedCell, shooter.getHivePosition());
         runUntil(() -> hardware.flywheel.getRPM() > 1400 && Math.abs(hardware.turretAngle
                 - shooter.getTargetTurretAngle().getBaseUnitMagnitude()) < Math.toRadians(3), 3500);
 
@@ -207,7 +225,7 @@ public final class Simulate {
         mode.gamepad1.fromByteArray(keyboard.getByteArray(Collections.emptySet()));
         mode.gamepad1.left_stick_x = -0.22f;
         runUntil(() -> hardware.movingShots >= 2, 2500);
-        runUntil(() -> hardware.hits > 0, 1500);
+        runUntil(() -> hardware.movingHitsAt(expectedCell) > 0, 1500);
     }
 
     @Test public void movingShotLeadDecreasesAsMeasuredFlywheelRpmIncreases() {

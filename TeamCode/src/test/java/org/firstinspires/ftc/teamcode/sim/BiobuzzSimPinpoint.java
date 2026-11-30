@@ -8,6 +8,8 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
 
+import java.util.function.LongSupplier;
+
 /** Models ideal Pinpoint odometry using the robot's pod geometry and the SDK settings. */
 final class BiobuzzSimPinpoint extends SimPinpoint {
     // Physical values are fixed independently of PedroConstants.localizerConfig.
@@ -15,7 +17,9 @@ final class BiobuzzSimPinpoint extends SimPinpoint {
     private static final double STRAFE_POD_FORWARD = 0.5665956707451287;
     private static final double FOUR_BAR_TICKS_PER_MM = 19.89436789f;
     private static final double SWINGARM_TICKS_PER_MM = 13.26291192f;
+    private static final long IMU_CALIBRATION_NANOS = 250_000_000L;
 
+    private final LongSupplier nanoTime;
     private boolean placeDuringAutoInit;
     int imuCalibrationCount;
     private double offsetX;
@@ -32,9 +36,12 @@ final class BiobuzzSimPinpoint extends SimPinpoint {
     private double errorY;
     private boolean failReads;
     private boolean rejectReads;
+    private DeviceStatus deviceStatus = DeviceStatus.READY;
+    private Long calibrationStarted;
 
-    BiobuzzSimPinpoint(SimulatedDrivetrain drivetrain) {
+    BiobuzzSimPinpoint(SimulatedDrivetrain drivetrain, LongSupplier nanoTime) {
         super(drivetrain);
+        this.nanoTime = nanoTime;
     }
 
     void allowAutoPlacement(boolean allow) {
@@ -50,7 +57,7 @@ final class BiobuzzSimPinpoint extends SimPinpoint {
     }
 
     @Override public DeviceStatus getDeviceStatus() {
-        return rejectReads ? DeviceStatus.FAULT_BAD_READ : DeviceStatus.READY;
+        return deviceStatus;
     }
 
     @Override public void setOffsets(double xOffset, double yOffset, DistanceUnit unit) {
@@ -74,7 +81,20 @@ final class BiobuzzSimPinpoint extends SimPinpoint {
 
     @Override public void update() {
         if (failReads) throw new IllegalStateException("Simulated Pinpoint read failure");
-        if (rejectReads) return; // The FTC SDK reports the bad read and retains its latest data.
+        if (rejectReads) {
+            deviceStatus = DeviceStatus.FAULT_BAD_READ;
+            return;
+        }
+        if (calibrationStarted != null && nanoTime.getAsLong() - calibrationStarted < IMU_CALIBRATION_NANOS) {
+            deviceStatus = DeviceStatus.CALIBRATING;
+            return;
+        }
+        sampleMotion();
+        calibrationStarted = null;
+        deviceStatus = DeviceStatus.READY;
+    }
+
+    private void sampleMotion() {
         super.update();
         Pose2D ground = super.getPosition();
         double heading = super.getHeading(UnnormalizedAngleUnit.RADIANS);
@@ -100,16 +120,17 @@ final class BiobuzzSimPinpoint extends SimPinpoint {
     }
 
     @Override public void resetPosAndIMU() {
-        imuCalibrationCount++;
         rebase(new Pose2D(DistanceUnit.INCH, 0, 0, AngleUnit.RADIANS, 0));
+        recalibrateIMU();
     }
 
     @Override public void recalibrateIMU() {
         imuCalibrationCount++;
+        calibrationStarted = nanoTime.getAsLong();
     }
 
     private void rebase(Pose2D requested) {
-        update();
+        sampleMotion();
         Pose2D ground = super.getPosition();
         headingOffset = requested.getHeading(AngleUnit.RADIANS) - previousHeading;
         double x = ground.getX(DistanceUnit.INCH);

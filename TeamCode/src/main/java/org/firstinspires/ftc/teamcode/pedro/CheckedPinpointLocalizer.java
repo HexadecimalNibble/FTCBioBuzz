@@ -13,6 +13,8 @@ import org.firstinspires.ftc.teamcode.pathing.ParkTiming;
 /** Rejects SDK reads that may contain cached or incomplete Pinpoint measurements. */
 class CheckedPinpointLocalizer extends PinpointLocalizer {
     private static final long BAD_READ_TIMEOUT_NS = 100_000_000L;
+    // The Pinpoint holds its outputs for about 250 ms during normal IMU calibration.
+    private static final long READY_TIMEOUT_NS = 500_000_000L;
     private final GoBildaPinpointDriver device;
     private final ParkTiming timing;
     private MotionState accepted;
@@ -59,9 +61,11 @@ class CheckedPinpointLocalizer extends PinpointLocalizer {
             accepted = MotionState.ofVelocity(retained, Velocity.zero());
         }
         usable = false;
-        if (now - rejectedSince >= BAD_READ_TIMEOUT_NS) {
+        boolean waitingForReady = status == DeviceStatus.CALIBRATING || status == DeviceStatus.NOT_READY;
+        long timeout = waitingForReady ? READY_TIMEOUT_NS : BAD_READ_TIMEOUT_NS;
+        if (now - rejectedSince >= timeout) {
             String reason = status == DeviceStatus.READY ? "non-finite pose or velocity" : String.valueOf(status);
-            throw new IllegalStateException("Pinpoint unavailable for 100 ms: " + reason);
+            throw new IllegalStateException("Pinpoint unavailable for " + timeout / 1_000_000 + " ms: " + reason);
         }
     }
 

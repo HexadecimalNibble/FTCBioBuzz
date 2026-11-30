@@ -33,6 +33,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.LongSupplier;
 
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.anyDouble;
@@ -98,6 +99,10 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     }
 
     SimBiobuzzHardware(double voltage, double flywheelShotDropRpm) {
+        this(voltage, flywheelShotDropRpm, System::nanoTime);
+    }
+
+    SimBiobuzzHardware(double voltage, double flywheelShotDropRpm, LongSupplier pinpointTime) {
         if (!Double.isFinite(voltage) || voltage <= 0.0) {
             throw new IllegalArgumentException("Simulated battery voltage must be positive and finite");
         }
@@ -141,7 +146,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         });
 
         drive = register(new SimulatedMecanum(config));
-        pinpoint = register("pinpoint", new BiobuzzSimPinpoint(drive));
+        pinpoint = register("pinpoint", new BiobuzzSimPinpoint(drive, pinpointTime));
         flywheel = register("ShooterMotor1", new SimMotor(6000, 28, battery));
         intake = register("IntakeMotor", new SimMotor(2000, battery));
         transfer = register("TransferMotor", new SimMotor(2000, battery));

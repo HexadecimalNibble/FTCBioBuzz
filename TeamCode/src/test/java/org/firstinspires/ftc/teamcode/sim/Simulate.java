@@ -29,6 +29,7 @@ import java.io.DataOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.Assert.assertEquals;
@@ -335,6 +336,53 @@ public final class Simulate {
         hardware.pinpoint.rejectReads(false);
         mode.loop();
         assertTrue("Drive should resume from a new good reading", Math.abs(driveMotorPower("LFMotor")) > 0);
+    }
+
+    @Test(timeout = 10000)
+    public void imuCalibrationPausesTeleopBeyondBadReadTimeoutAndRecovers() throws Exception {
+        AtomicLong time = new AtomicLong();
+        hardware = new SimBiobuzzHardware(13, 0, time::get);
+        enableMovingShotScenario();
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        mode.gamepad2.triangle = true;
+        mode.gamepad1.left_stick_y = -0.5f;
+        runUntil(() -> Math.abs(driveMotorPower("LFMotor")) > 0, 1500);
+
+        hardware.pinpoint.recalibrateIMU();
+        mode.gamepad2.cross = true;
+        mode.loop();
+        assertDriveNeutral();
+        assertFeedStopped();
+
+        Thread.sleep(125);
+        time.set(249_000_000L);
+        mode.loop();
+        assertDriveNeutral();
+        assertFeedStopped();
+
+        time.set(250_000_000L);
+        mode.loop();
+        assertTrue("Drive should resume on the first ready sample", Math.abs(driveMotorPower("LFMotor")) > 0);
+        assertFeedStopped();
+    }
+
+    @Test(timeout = 10000)
+    public void stuckCalibrationAbortsTeleopWithAllMotorCommandsCleared() throws Exception {
+        AtomicLong time = new AtomicLong();
+        hardware = new SimBiobuzzHardware(13, 0, time::get);
+        startMode(new SimNextOpMode.TeleopMode());
+        runTeleopWithDriveAndShooterActive();
+
+        hardware.pinpoint.recalibrateIMU();
+        mode.loop();
+        assertDriveNeutral();
+        Thread.sleep(510);
+
+        IllegalStateException failure = assertThrows(IllegalStateException.class, mode::loop);
+        assertTrue(failure.getMessage().contains("500 ms: CALIBRATING"));
+        assertOutputsNeutral();
+        mode = null;
     }
 
     @Test(timeout = 10000)

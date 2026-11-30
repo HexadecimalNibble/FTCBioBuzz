@@ -8,6 +8,7 @@ import com.qualcomm.robotcore.hardware.DigitalChannel;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver.DeviceStatus;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver.EncoderDirection;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver.GoBildaOdometryPods;
 import com.pedropathing.math.Pose;
@@ -27,6 +28,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -118,6 +120,23 @@ public final class SimBiobuzzHardwareTest {
         assertEquals("A backwards four-bar pod configured as a swingarm reverses and scales odometry",
                 -1.5 * actualTravel, localizer.pose().x(), 0.01);
         assertEquals(-1.5 * hardware.drive.getVelocity().x, localizer.twist().toVector2D().x(), 0.01);
+    }
+
+    @Test public void pinpointReportsCalibrationAndHoldsItsLastReading() {
+        AtomicLong time = new AtomicLong();
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13, 0, time::get);
+        MotionVector start = hardware.drive.getPosition();
+        hardware.pinpoint.recalibrateIMU();
+        hardware.drive.setPosition(new MotionVector(start.x + 2, start.y, start.theta));
+        time.set(249_000_000L);
+        hardware.pinpoint.update();
+
+        assertEquals(DeviceStatus.CALIBRATING, hardware.pinpoint.getDeviceStatus());
+        assertEquals(start.x, hardware.pinpoint.getPosX(DistanceUnit.INCH), 1e-6);
+        time.set(250_000_000L);
+        hardware.pinpoint.update();
+        assertEquals(DeviceStatus.READY, hardware.pinpoint.getDeviceStatus());
+        assertEquals(start.x + 2, hardware.pinpoint.getPosX(DistanceUnit.INCH), 1e-6);
     }
 
     @Test public void pinpointResetClearsAccumulatedTurnsWithoutTurningTheChassis() {

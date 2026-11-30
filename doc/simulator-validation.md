@@ -35,7 +35,10 @@ interval before the next INIT reads Pinpoint. It uses the modeled zero-power
 behavior and caps catch-up at 30 seconds. Disabled coasting on the hubs still
 needs a measured run.
 Pinpoint calibrates when powered on, and the manufacturer specifies that the
-robot must be stationary during calibration.
+robot must be stationary during the roughly 250 ms calibration. The desktop
+starts with an already powered device. An explicit calibration request
+holds the simulated readings for 250 ms. The model does not estimate gyro
+bias if the robot moves during calibration.
 [goBILDA Pinpoint user guide](https://www.gobilda.com/content/user_manuals/3110-0002-0001%20User%20Guide.pdf)
 The ideal Pinpoint model also applies the configured pod directions,
 resolution and offsets to simulated pod movement. A configuration error can
@@ -50,8 +53,10 @@ the hub and hardware.
 The SDK can report a bad read while returning the previous measurement. The
 robot brakes the drivetrain as soon as a sample is rejected and resumes
 driving on a fresh sample. If SDK reads remain invalid for 100 ms, the OpMode
-stops and shuts down its mechanisms. Desktop tests cover both the pause and
-recovery in Teleop and an autonomous shutdown on sustained rejection.
+stops and shuts down its mechanisms. When Pinpoint reports calibration or
+startup, the SDK backend allows up to 500 ms without a trusted sample while
+drive and Teleop auto-aim remain paused. Desktop tests cover calibration
+recovery and an autonomous shutdown on sustained bad reads.
 Teleop pauses auto-aim and closes the feed if Pinpoint rejects a reading
 during an auto-aimed shot. After recovery, a new shoot press starts feeding.
 Manual shooting remains available during a brief rejected read.

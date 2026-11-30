@@ -133,6 +133,14 @@ roller travel rate and splits the step at that moment.
 The projectile inherits the chassis motion and turret angle at release.
 Any configured flywheel loss starts at release, and the motor and ball
 advance for the rest of that step.
+In AdvantageScope, expand `Biobuzz/Shot releases` for the numbered release
+records. Each shows the release pose, bearing, pre-load RPM, chassis
+velocity, turn rate, field-frame pivot offset, and ball launch velocity.
+Ballistic shots also show release height. These values come from the
+release within the physics step, so multiple releases can appear in one
+RLOG frame with distinct plant times. Plant time starts at INIT and
+excludes dropped physics time. An Auto replay that starts at START keeps
+these original plant times in the release records.
 The drive motors use the FTC SDK wrapper for direction and open-loop
 commands. The left-front port reads the transfer counter independently of
 wheel motion. It reports discrete passages with 8192 ticks per three
@@ -349,6 +357,8 @@ bearing, field inches per second for chassis-center velocity, and
 counterclockwise radians per second for chassis turn rate. The pivot
 offset is the measured vector from the chassis center to the turret pivot,
 resolved in field X and Y at release.
+The simulator's numbered release records carry the corresponding model
+values. The real run needs independent release measurements.
 
 ```powershell
 python tools\fit-ballistic-shot.py stationary.csv --check-moving moving.csv --rpm 3000 --moving-rpm 3750 --opening-height 40 --max-rmse 1 --max-error 2 --moving-bearing 90 --moving-chassis-velocity 30 -20 2 --moving-pivot-offset -3 4

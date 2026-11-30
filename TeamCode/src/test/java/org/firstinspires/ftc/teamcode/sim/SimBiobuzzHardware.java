@@ -100,6 +100,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private Long disabledSinceNanos;
     private double deltaTime;
     private double droppedPhysicsSeconds;
+    private double physicsElapsedSeconds;
     private final List<Projectile> projectiles = new ArrayList<>();
     private final Map<HivePosition, Integer> hiveHits = new EnumMap<>(HivePosition.class);
     private final Map<HivePosition, Integer> movingHiveHits = new EnumMap<>(HivePosition.class);
@@ -296,6 +297,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         hiveHits.clear();
         movingHiveHits.clear();
         droppedPhysicsSeconds = 0;
+        physicsElapsedSeconds = 0;
     }
 
     @Override public void reset() {
@@ -461,6 +463,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private void advanceBodies(double seconds) {
         flywheel.update(seconds);
         drive.update(seconds);
+        physicsElapsedSeconds += seconds;
         // Both shafts drive one turret. Reverse shaft rotation matches a positive encoder angle.
         // Equal effort from the two servos preserves the nominal speed of the model.
         double combinedTurretPower = -(leftTurret.shaftPower() + rightTurret.shaftPower()) / 2.0;
@@ -1000,7 +1003,31 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         double vy = velocity.y + velocity.theta * offsetX + launchSpeed * Math.sin(bearing);
         boolean moving = Math.hypot(velocity.x, velocity.y) > 1 || Math.abs(velocity.theta) > 0.1;
         SimBallisticShot.Flight flight = ballisticShot == null ? null : ballisticShot.launch(launchSpeed);
-        projectiles.add(new Projectile(pose.x + offsetX, pose.y + offsetY, vx, vy, runNumber, moving, flight));
+        double releaseX = pose.x + offsetX;
+        double releaseY = pose.y + offsetY;
+        projectiles.add(new Projectile(releaseX, releaseY, vx, vy, runNumber, moving, flight));
+        if (Logger.isRunning()) {
+            // Number releases so two balls in the same RLOG frame keep separate measurements.
+            String key = "Biobuzz/Shot releases/" + (shots + 1) + "/";
+            Logger.recordOutput(key + "Plant release time since INIT (seconds)", physicsElapsedSeconds);
+            Logger.recordOutput(key + "Release X (Pedro inches)", releaseX);
+            Logger.recordOutput(key + "Release Y (Pedro inches)", releaseY);
+            Logger.recordOutput(key + "Release pose (FTC meters)",
+                    new MotionVector(releaseX, releaseY, bearing).toFtcCoords().toWPIPose());
+            Logger.recordOutput(key + "Launch bearing (degrees)", Math.IEEEremainder(Math.toDegrees(bearing), 360));
+            Logger.recordOutput(key + "Chassis VX (inches per second)", velocity.x);
+            Logger.recordOutput(key + "Chassis VY (inches per second)", velocity.y);
+            Logger.recordOutput(key + "Chassis omega (radians per second)", velocity.theta);
+            Logger.recordOutput(key + "Pivot offset X (Pedro inches)", offsetX);
+            Logger.recordOutput(key + "Pivot offset Y (Pedro inches)", offsetY);
+            Logger.recordOutput(key + "Flywheel RPM before release", rpmBeforeShot);
+            Logger.recordOutput(key + "Horizontal launch speed (inches per second)", launchSpeed);
+            Logger.recordOutput(key + "Ball VX (inches per second)", vx);
+            Logger.recordOutput(key + "Ball VY (inches per second)", vy);
+            if (flight != null) {
+                Logger.recordOutput(key + "Release height (inches)", flight.heightAt(0));
+            }
+        }
         if (flywheelShotDropRpm > 0) {
             FlywheelState.setRpm(flywheel, Math.max(0.0, rpmBeforeShot - flywheelShotDropRpm));
         }

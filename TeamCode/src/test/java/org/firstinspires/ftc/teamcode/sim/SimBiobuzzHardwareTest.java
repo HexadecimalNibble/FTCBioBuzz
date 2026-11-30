@@ -28,9 +28,16 @@ import org.firstinspires.ftc.teamcode.robot.Shooter;
 import org.firstinspires.ftc.teamcode.robot.HivePosition;
 import org.firstinspires.ftc.teamcode.BioBuzzConstants;
 import org.junit.Test;
+import org.psilynx.psikit.core.LogTable;
+import org.psilynx.psikit.core.Logger;
+import org.psilynx.psikit.core.rlog.RLOGDecoder;
+import org.psilynx.psikit.core.rlog.RLOGEncoder;
+import org.psilynx.psikit.core.wpi.math.Pose2d;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
 import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.Map;
@@ -1010,6 +1017,54 @@ public final class SimBiobuzzHardwareTest {
         assertTrue("The powered motor should recover toward its no-ball speed",
                 loaded.flywheel.getRPM() > rpmAfterSecondShot + 600);
         assertEquals(2, loaded.shots);
+    }
+
+    @Test public void replayRetainsEachReleaseInsideOnePhysicsUpdate() throws Exception {
+        SimBiobuzzHardware hardware = readyToShoot(600);
+        hardware.prepareOpModeAt(false, 0);
+        hardware.get(Servo.class, "BlockerServo").setPosition(Shooter.BLOCKER_RETRACTED_POSITION);
+        hardware.drive.setPosition(new MotionVector(15, 54, Math.PI / 2));
+        hardware.turretAngle = Math.PI / 6;
+        setWheel(hardware, "LFMotor", Direction.REVERSE, 0.95);
+        setWheel(hardware, "LBMotor", Direction.REVERSE, 0.95);
+        setWheel(hardware, "RFMotor", Direction.FORWARD, 0.25);
+        setWheel(hardware, "RBMotor", Direction.FORWARD, 0.25);
+        double settledRpm = hardware.flywheel.getRPM();
+
+        Logger.reset();
+        Logger.disableConsoleCapture();
+        Logger.start();
+        try {
+            Logger.periodicBeforeUser();
+            hardware.advancePhysics(0.5);
+            assertEquals(2, hardware.movingShots);
+            RLOGEncoder encoder = new RLOGEncoder();
+            encoder.encodeTable(LogTable.clone(Logger.getEntry()), true);
+            try (DataInputStream input = new DataInputStream(new ByteArrayInputStream(encoder.getOutput().array()))) {
+                LogTable replay = new RLOGDecoder().decodeTable(input);
+                String first = "RealOutputs/Biobuzz/Shot releases/1/";
+                String second = "RealOutputs/Biobuzz/Shot releases/2/";
+                double firstTime = replay.get(first + "Plant release time since INIT (seconds)", -1.0);
+                double secondTime = replay.get(second + "Plant release time since INIT (seconds)", -1.0);
+                assertTrue("The first release must be recorded inside the update", firstTime > 0.2 && firstTime < 0.3);
+                assertTrue("The second release must have its own time", secondTime > firstTime && secondTime < 0.5);
+                double firstRpm = replay.get(first + "Flywheel RPM before release", -1.0);
+                double secondRpm = replay.get(second + "Flywheel RPM before release", -1.0);
+                assertEquals(settledRpm, firstRpm, 3.0);
+                assertTrue("The second shot still carries the first ball's load", secondRpm > 1400 && secondRpm < firstRpm);
+                assertTrue(replay.get(first + "Release Y (Pedro inches)", 0.0) > 54);
+                assertNotNull(replay.get(first + "Release pose (FTC meters)", Pose2d.struct, (Pose2d) null));
+                assertTrue(replay.get(first + "Chassis VY (inches per second)", 0.0) > 5);
+                assertTrue("The chassis should be turning clockwise",
+                        replay.get(first + "Chassis omega (radians per second)", 0.0) < -0.1);
+                assertTrue(replay.get(first + "Pivot offset Y (Pedro inches)", 0.0) < -1.0);
+                double bearing = replay.get(first + "Launch bearing (degrees)", -1.0);
+                assertTrue(bearing > 40 && bearing < 80);
+            }
+        } finally {
+            Logger.end();
+            Logger.reset();
+        }
     }
 
     @Test public void largeBallLoadCanStopTheFlywheelWithoutReversingIt() {

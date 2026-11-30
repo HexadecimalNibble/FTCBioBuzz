@@ -55,6 +55,7 @@ public final class DriverStationReplayTest {
         String poseKey = "RealOutputs/Mecanum/position ftc coords (m)";
         String startedKey = "RealOutputs/OpModeControls/isStarted";
         String stoppedKey = "RealOutputs/OpModeControls/isStopped";
+        String releaseTimeKey = "RealOutputs/Biobuzz/Shot releases/1/Plant release time since INIT (seconds)";
         Pose2d startPose = new Pose2d(1, 2, new Rotation2d());
         Pose2d finalPose = new Pose2d(1, 2.3, new Rotation2d());
         RLOGEncoder encoder = new RLOGEncoder();
@@ -74,6 +75,7 @@ public final class DriverStationReplayTest {
             row.setTimestamp(4.5);
             row.put(poseKey, finalPose);
             row.put(stoppedKey, true);
+            row.put(releaseTimeKey, 3.3);
             writeFrame(output, encoder, row);
             row.setTimestamp(5);
             row.put(poseKey, new Pose2d());
@@ -94,6 +96,7 @@ public final class DriverStationReplayTest {
             assertEquals(0.5, last.getTimestamp(), 0);
             assertTrue(last.get(stoppedKey, false));
             assertEquals(finalPose, last.get(poseKey, Pose2d.struct, new Pose2d()));
+            assertEquals(3.3, last.get(releaseTimeKey, -1.0), 0);
             assertNull(decoder.decodeTable(input));
         }
         assertTrue(Arrays.equals(original, Files.readAllBytes(source)));

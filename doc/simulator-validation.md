@@ -70,6 +70,8 @@ feed timing. A paused path retains its partial travel, including across
 STOP and Teleop INIT. An actual change of transport path starts a new transit.
 The model freezes ball travel while the roller commands are off. The
 full-speed transit times still need measured robot data.
+The transfer counter reports discrete passages through the left-front motor
+port and applies that port's SDK direction to the reported count.
 Automatic collection and shooting stop both rollers and close the blocker
 when the intake or transfer reports overcurrent after the 250 ms startup
 grace period. The simulator tests a stalled transfer through the configured

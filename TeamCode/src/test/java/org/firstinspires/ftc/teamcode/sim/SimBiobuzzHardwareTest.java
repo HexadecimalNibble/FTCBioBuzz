@@ -226,6 +226,22 @@ public final class SimBiobuzzHardwareTest {
         assertEquals(0, hardware.flywheel.getRPM(), 0.0);
     }
 
+    @Test public void transferCounterFollowsTheDirectionOfItsSdkMotorPort() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
+        hardware.intake.setPower(-1);
+        hardware.transfer.setPower(-1);
+        hardware.advancePhysics(0.65);
+
+        DcMotorEx counter = hardware.get(DcMotorEx.class, "LFMotor");
+        int forward = counter.getCurrentPosition();
+        assertTrue("An ejected ball should register physical counter travel", forward != 0);
+
+        counter.setDirection(Direction.REVERSE);
+        assertEquals(-forward, counter.getCurrentPosition());
+        assertEquals(-forward, ((DcMotorEx) hardware.get("LFMotor")).getCurrentPosition());
+        assertEquals(2, hardware.ballsLoaded());
+    }
+
     @Test public void collectingRequiresAStagedBallAndStopDoesNotReloadInventory() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware();
         DigitalChannel sensor = hardware.get(DigitalChannel.class, "IntakeDistanceSensor");

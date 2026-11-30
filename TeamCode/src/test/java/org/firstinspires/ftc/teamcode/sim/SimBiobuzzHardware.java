@@ -157,8 +157,10 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         wheel(config.frontRightMotorName, 1);
         wheel(config.backLeftMotorName, -1);
         wheel(config.backRightMotorName, 1);
-        // The transfer encoder is wired to the left-front motor port.
-        doAnswer(call -> transferEncoderTicks).when(counter).getCurrentPosition();
+        // The transfer encoder is wired to the left-front motor port. FTC applies
+        // that port's configured direction when returning the encoder position.
+        doAnswer(call -> counter.getDirection() == DcMotorSimple.Direction.REVERSE
+                ? -transferEncoderTicks : transferEncoderTicks).when(counter).getCurrentPosition();
         register("FlowerIntakeServo", servo());
         register("BackLED", servo());
         register("HoodServo", servo());

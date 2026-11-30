@@ -36,6 +36,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.DoubleSupplier;
 import java.util.function.LongSupplier;
 
 import static org.mockito.AdditionalAnswers.delegatesTo;
@@ -100,7 +101,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
 
     SimBiobuzzHardware() {
         this(Double.parseDouble(System.getProperty("biobuzz.simBatteryVoltage", "13.0")),
-                Double.parseDouble(System.getProperty("biobuzz.simFlywheelShotDropRpm", "0.0")));
+                configuredShotDrop());
     }
 
     SimBiobuzzHardware(double voltage) {
@@ -112,7 +113,20 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     }
 
     SimBiobuzzHardware(double voltage, double flywheelShotDropRpm, LongSupplier pinpointTime) {
-        if (!Double.isFinite(voltage) || voltage <= 0.0) {
+        this(() -> voltage, flywheelShotDropRpm, pinpointTime);
+    }
+
+    static SimBiobuzzHardware withVoltageSource(DoubleSupplier voltage) {
+        return new SimBiobuzzHardware(voltage, configuredShotDrop(), System::nanoTime);
+    }
+
+    private static double configuredShotDrop() {
+        return Double.parseDouble(System.getProperty("biobuzz.simFlywheelShotDropRpm", "0.0"));
+    }
+
+    private SimBiobuzzHardware(DoubleSupplier voltage, double flywheelShotDropRpm, LongSupplier pinpointTime) {
+        double firstVoltage = voltage.getAsDouble();
+        if (!Double.isFinite(firstVoltage) || firstVoltage <= 0.0) {
             throw new IllegalArgumentException("Simulated battery voltage must be positive and finite");
         }
         if (!Double.isFinite(flywheelShotDropRpm) || flywheelShotDropRpm < 0.0) {
@@ -120,7 +134,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         }
         this.flywheelShotDropRpm = flywheelShotDropRpm;
         battery = register("voltageSensor", new SimVoltageSensor() {
-            @Override public double getVoltage() { return voltage; }
+            @Override public double getVoltage() { return voltage.getAsDouble(); }
         });
         SimMecanumConfig config = new SimMecanumConfig();
         // These names describe the wired robot independently of the controller configuration.

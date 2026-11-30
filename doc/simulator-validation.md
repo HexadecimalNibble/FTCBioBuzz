@@ -133,6 +133,26 @@ acceleration CSVs still compare their powered phase. Supply
 `--robot-voltage 12.3` for an older robot trace when its voltage was
 recorded separately.
 
+### Replay the measured battery supply
+
+Export a voltage profile from a complete Control Hub trace with per-sample voltage.
+The exporter aligns each phase to the matching simulator command and
+interpolates the measured voltage onto the 5 ms physics clock.
+
+```powershell
+python tools\compare-drive-traces.py robot-forward.csv --voltage-replay-out TeamCode\build\voltage-replay\forward.csv
+$voltageReplayDirectory = (Resolve-Path TeamCode\build\voltage-replay).Path
+.\gradlew.bat :TeamCode:testDebugUnitTest --tests "*SimDriveTraceTest" -PexportSimDriveTrace "-PsimVoltageTraceDir=$voltageReplayDirectory"
+```
+
+Name the profiles `forward.csv`, `strafe.csv`, `turn.csv`, `flywheel.csv`
+or `flywheel-loaded.csv` to match the exported measurement. For flywheel
+replay, run `*SimFlywheelTraceTest` with `-PexportSimFlywheelTrace`.
+A measurement without a matching profile uses the configured constant
+voltage. The replay supplies voltage to the physics model and the CSV
+recorder. It does not estimate how the battery would respond to a
+different set of motor commands.
+
 ## Compare flywheel spin-up and coast-down
 
 Run **Flywheel Measurement** on the Control Hub with the mechanism unloaded

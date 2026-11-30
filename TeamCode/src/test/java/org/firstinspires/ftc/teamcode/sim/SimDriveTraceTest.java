@@ -48,14 +48,14 @@ public final class SimDriveTraceTest {
     }
 
     private void export(Path output, Axis axis) throws IOException {
-        SimBiobuzzHardware hardware = new SimBiobuzzHardware();
+        AtomicLong time = new AtomicLong();
+        SimBiobuzzHardware hardware = SimVoltageReplay.hardwareFor(output.getFileName().toString(), time::get);
         // Use a diagonal for translation so the full powered and braking phases fit on the field.
         MotionVector start = axis == Axis.TURN ? new MotionVector(65, 35, 0)
                 : new MotionVector(16, 16, axis == Axis.FORWARD ? Math.PI / 4 : -Math.PI / 4);
         hardware.drive.setPosition(start);
         Follower follower = PedroConstants.create(hardware);
         follower.setPose(Pose.zero());
-        AtomicLong time = new AtomicLong();
         try (BufferedWriter csv = Files.newBufferedWriter(output)) {
             assertTrue(DriveCharacterization.record(follower, axis, hardware::getVoltage, time::get,
                     () -> true, () -> advance(hardware, time), csv));
@@ -63,8 +63,6 @@ public final class SimDriveTraceTest {
     }
 
     private static void advance(SimBiobuzzHardware hardware, AtomicLong time) {
-        long stepMillis = DriveCharacterization.SAMPLE_INTERVAL_MS;
-        hardware.advancePhysics(stepMillis * 0.001);
-        time.addAndGet(stepMillis * 1_000_000);
+        SimVoltageReplay.advanceSample(hardware, time, DriveCharacterization.SAMPLE_INTERVAL_MS);
     }
 }

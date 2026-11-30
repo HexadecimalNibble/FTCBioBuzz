@@ -5,10 +5,12 @@ import bisect
 import csv
 from dataclasses import dataclass
 import math
+from pathlib import Path
 import statistics
 from typing import Optional
 
 MAX_SAMPLE_GAP = 0.12
+VOLTAGE_SAMPLES_PER_SECOND = 200
 
 
 @dataclass
@@ -111,6 +113,34 @@ def interpolate(timestamps, values, time):
     return values[low] + fraction * (values[high] - values[low])
 
 
+def write_voltage_replay(robot_csv, output):
+    motion, phases = read_trace(robot_csv)
+    if len(phases) < 2:
+        raise ValueError("Voltage replay requires the powered and braking or coasting phases.")
+    if any(phase.voltages is None for phase in phases.values()):
+        raise ValueError("Voltage replay requires measured battery voltage throughout the trace.")
+    path = Path(output)
+    if path.resolve() == Path(robot_csv).resolve():
+        raise ValueError("Save the voltage replay separately from the original robot trace.")
+
+    points = {}
+    elapsed = 0.0
+    for phase in phases.values():
+        for sample in range(math.ceil(phase.duration * VOLTAGE_SAMPLES_PER_SECOND)):
+            time = sample / VOLTAGE_SAMPLES_PER_SECOND
+            volts = interpolate(phase.timestamps, phase.voltages, max(time, phase.timestamps[0]))
+            points[round(elapsed + time, 9)] = volts
+        elapsed += phase.duration
+        points[round(elapsed, 9)] = interpolate(phase.timestamps, phase.voltages, phase.duration)
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(("elapsed_seconds", "battery_voltage"))
+        writer.writerows(points.items())
+    print(f"{motion[0]} | {len(points)} voltage points | {elapsed:.3f} s | {path}")
+
+
 def compare(name, real, sim, args):
     if real.power != sim.power or real.duration != sim.duration:
         raise ValueError(f"Robot and simulator must use the same {name} power and duration.")
@@ -144,13 +174,24 @@ def flywheel_drop(phases):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("robot_csv", help="Control Hub Acceleration or Flywheel Measurement CSV")
-    parser.add_argument("sim_csv", help="Simulator measurement CSV for the same motion")
-    parser.add_argument("--max-rmse", required=True, type=float, help="Per-phase velocity RMSE in in/s, rad/s, or rpm")
-    parser.add_argument("--max-error", required=True, type=float, help="Per-phase peak velocity error in in/s, rad/s, or rpm")
+    parser.add_argument("sim_csv", nargs="?", help="Simulator measurement CSV for the same motion")
+    parser.add_argument("--voltage-replay-out", help="Export the robot's measured voltage for simulator replay")
+    parser.add_argument("--max-rmse", type=float, help="Per-phase velocity RMSE in in/s, rad/s, or rpm")
+    parser.add_argument("--max-error", type=float, help="Per-phase peak velocity error in in/s, rad/s, or rpm")
     parser.add_argument("--max-voltage-delta", default=0.25, type=float,
                         help="Maximum difference in mean voltage per phase (default %(default)s V)")
     parser.add_argument("--robot-voltage", type=float, help="Measured supply voltage for older robot CSVs")
     args = parser.parse_args()
+    if args.voltage_replay_out:
+        if args.sim_csv is not None:
+            parser.error("Voltage replay export takes only the robot CSV.")
+        try:
+            write_voltage_replay(args.robot_csv, args.voltage_replay_out)
+        except (OSError, KeyError, TypeError, ValueError, OverflowError) as error:
+            parser.error(str(error))
+        return 0
+    if args.sim_csv is None or args.max_rmse is None or args.max_error is None:
+        parser.error("Comparison requires sim_csv, --max-rmse, and --max-error.")
     for limit in (args.max_rmse, args.max_error, args.max_voltage_delta):
         if not math.isfinite(limit) or limit < 0:
             parser.error("Error limits must be finite and nonnegative.")

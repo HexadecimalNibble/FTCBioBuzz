@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.DoubleSupplier;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -44,14 +45,7 @@ public final class SimFlywheelTraceTest {
 
     @Test public void recordsSingleBallFeedAndPoweredRecovery() throws IOException {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware();
-        hardware.intake.setPower(-1);
-        hardware.transfer.setPower(-1);
-        for (int i = 0; i < 300 && hardware.ballsLoaded() > 1; i++) {
-            hardware.advancePhysics(0.01);
-        }
-        hardware.resetAt(1_000_000_000L);
-        hardware.prepareOpModeAt(false, 11_000_000_000L);
-        assertEquals("Stage one ball for the paired Control Hub procedure", 1, hardware.ballsLoaded());
+        stageOneBall(hardware);
         AtomicLong time = new AtomicLong();
         StringWriter csv = new StringWriter();
         FlywheelCharacterization.LoadedFeed feed = loadedFeed(hardware, time);
@@ -110,9 +104,18 @@ public final class SimFlywheelTraceTest {
     }
 
     private static void advance(SimBiobuzzHardware hardware, AtomicLong time) {
-        long step = FlywheelCharacterization.SAMPLE_INTERVAL_MS;
-        hardware.advancePhysics(step * 0.001);
-        time.addAndGet(step * 1_000_000);
+        SimVoltageReplay.advanceSample(hardware, time, FlywheelCharacterization.SAMPLE_INTERVAL_MS);
+    }
+
+    private static void stageOneBall(SimBiobuzzHardware hardware) {
+        hardware.intake.setPower(-1);
+        hardware.transfer.setPower(-1);
+        for (int i = 0; i < 300 && hardware.ballsLoaded() > 1; i++) {
+            hardware.advancePhysics(0.01);
+        }
+        hardware.resetAt(1_000_000_000L);
+        hardware.prepareOpModeAt(false, 11_000_000_000L);
+        assertEquals("Stage one ball for the paired Control Hub procedure", 1, hardware.ballsLoaded());
     }
 
     private static FlywheelCharacterization.LoadedFeed loadedFeed(SimBiobuzzHardware hardware, AtomicLong time) {
@@ -129,6 +132,19 @@ public final class SimFlywheelTraceTest {
 
     private static void export(String filename, StringWriter csv) throws IOException {
         if (!Boolean.getBoolean("biobuzz.exportFlywheelTrace")) return;
+        AtomicLong time = new AtomicLong();
+        DoubleSupplier voltage = SimVoltageReplay.sourceFor(filename, time::get);
+        if (voltage != null) {
+            SimBiobuzzHardware hardware = SimBiobuzzHardware.withVoltageSource(voltage);
+            FlywheelCharacterization.LoadedFeed feed = null;
+            if (filename.equals("flywheel-loaded.csv")) {
+                stageOneBall(hardware);
+                feed = loadedFeed(hardware, time);
+            }
+            csv = new StringWriter();
+            assertTrue(FlywheelCharacterization.record(hardware.flywheel, hardware::getVoltage,
+                    time::get, () -> true, () -> advance(hardware, time), csv, feed));
+        }
         Path output = Paths.get(System.getProperty("biobuzz.driveTraceDirectory"));
         Files.createDirectories(output);
         Files.write(output.resolve(filename), csv.toString().getBytes(StandardCharsets.UTF_8));

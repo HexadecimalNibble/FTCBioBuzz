@@ -22,13 +22,13 @@ class CompareDriveTracesTest(unittest.TestCase):
 
     def write_trace(self, path, *, motion="Turn (+yaw)", unit="rad/s", volts=12.3,
                     brake_error=0, complete=True, brake_delay=0, zero_power_phase="braking",
-                    loaded=False, feed_error=0):
+                    loaded=False, feed_error=0, powered_drop=0, brake_volts=None):
         with path.open("w", newline="", encoding="utf-8") as output:
             writer = csv.writer(output)
             writer.writerow(SAMPLE_COLUMNS)
             for index in range(151):
                 t = index / 100
-                writer.writerow(["sample", t, motion, "powered", t, 1.5, 1, t, unit, volts])
+                writer.writerow(["sample", t, motion, "powered", t, 1.5, 1, t, unit, volts - powered_drop * t])
             phase_start = 1.5
             if loaded:
                 for phase, error in (("feeding", feed_error), ("recovery", 0)):
@@ -40,7 +40,7 @@ class CompareDriveTracesTest(unittest.TestCase):
             for index in range(76 if complete else 35):
                 t = index / 100
                 writer.writerow(["sample", phase_start + brake_delay + t, motion, zero_power_phase, t,
-                                 0.75, 0, 1.5 - t + brake_error, unit, volts])
+                                 0.75, 0, 1.5 - t + brake_error, unit, volts if brake_volts is None else brake_volts])
 
     def compare(self, *options):
         return subprocess.run(
@@ -101,6 +101,21 @@ class CompareDriveTracesTest(unittest.TestCase):
         self.assertIn("voltage mismatch", result.stderr)
         self.assertEqual(self.compare("--max-voltage-delta", "1.01").returncode, 0)
 
+    def test_voltage_export_interpolates_sag_and_aligns_the_brake_command(self):
+        self.write_trace(self.robot, volts=13, powered_drop=1, brake_volts=12.8, brake_delay=0.03)
+        result = subprocess.run(
+            [sys.executable, str(COMPARATOR), str(self.robot), "--voltage-replay-out", str(self.sim)],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        with self.sim.open(newline="", encoding="utf-8") as replay:
+            points = {float(row["elapsed_seconds"]): float(row["battery_voltage"]) for row in csv.DictReader(replay)}
+        self.assertEqual(451, len(points))
+        self.assertAlmostEqual(12.995, points[0.005])
+        self.assertAlmostEqual(11.505, points[1.495])
+        self.assertEqual(12.8, points[1.5])
+        self.assertEqual(12.8, points[2.25])
+
     def test_refuses_truncated_and_late_braking(self):
         self.write_trace(self.robot)
         self.write_trace(self.sim, complete=False)
@@ -123,6 +138,12 @@ class CompareDriveTracesTest(unittest.TestCase):
         self.assertIn("Legacy inputs cover the powered phase only.", result.stdout)
         self.assertIn("voltage unavailable in legacy data", result.stdout)
         self.assertIn("voltage mismatch", self.compare("--robot-voltage", "11.8").stderr)
+        replay = subprocess.run(
+            [sys.executable, str(COMPARATOR), str(self.robot), "--voltage-replay-out", str(self.robot.parent / "voltage.csv")],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(2, replay.returncode)
+        self.assertIn("Voltage replay requires the powered and braking or coasting phases", replay.stderr)
 
 
 if __name__ == "__main__":

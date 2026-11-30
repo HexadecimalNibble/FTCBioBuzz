@@ -98,8 +98,10 @@ grace period. The simulator tests a stalled transfer through the configured
 motor current alert and verifies that a new collection request works after
 the load is cleared.
 The HiveUp tests place a ball at each alliance's garden and require it to be
-in the robot after the autonomous finishes. The front pickup window is an
-estimate. For an interactive run, `-PsimFieldBalls` accepts a semicolon-
+in the robot after the autonomous finishes. The intake checks for a ball
+along the motion between successive chassis poses. Only roller travel
+after the estimated first contact counts toward loading. The front pickup
+window is an estimate. For an interactive run, `-PsimFieldBalls` accepts a semicolon-
 separated list of `x,y` points in Pedro field inches.
 Reverse transfer returns ejected balls to the field, where the intake can
 collect them again across OpModes in the same run. The model places each

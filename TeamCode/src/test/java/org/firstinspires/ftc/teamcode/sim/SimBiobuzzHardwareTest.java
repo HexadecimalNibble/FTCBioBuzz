@@ -367,6 +367,48 @@ public final class SimBiobuzzHardwareTest {
         assertEquals("The intake should collect the ball after reaching it", 3, hardware.ballsLoaded());
     }
 
+    @Test public void fieldPickupOnlyCreditsRollerTravelAfterContact() {
+        SimBiobuzzHardware hardware = readyToCollect();
+        driveForward(hardware, Direction.REVERSE);
+        hardware.advancePhysics(0.6);
+        hardware.drive.setPosition(new MotionVector(40, 35, 0));
+        double leadingEdge = 40 + BioBuzzConstants.INSTANCE.getRobotLength() / 2 + 2.25;
+        double ballX = leadingEdge + 0.004 * hardware.drive.getVelocity().x;
+        assertTrue(ballX > leadingEdge);
+        hardware.configureFieldBalls(ballX + ",35");
+
+        hardware.advancePhysics(0.005);
+        assertTrue(leadingEdge + hardware.drive.getPosition().x - 40 > ballX);
+        hardware.drive.setPosition(new MotionVector(30, 110, 0));
+        hardware.advancePhysics(0.332);
+        assertEquals("Only the time after the intake reaches the ball counts",
+                2, hardware.ballsLoaded());
+        hardware.advancePhysics(0.006);
+        assertEquals(3, hardware.ballsLoaded());
+    }
+
+    @Test public void intakeFindsABallCrossingTheCornerOfItsOpeningBetweenSamples() {
+        SimBiobuzzHardware hardware = readyToCollect();
+        setWheel(hardware, "LFMotor", Direction.REVERSE, 0);
+        setWheel(hardware, "RFMotor", Direction.FORWARD, 0.8);
+        setWheel(hardware, "LBMotor", Direction.REVERSE, 0.8);
+        setWheel(hardware, "RBMotor", Direction.FORWARD, 0);
+        hardware.advancePhysics(0.6);
+        hardware.drive.setPosition(new MotionVector(40, 35, 0));
+        MotionVector velocity = hardware.drive.getVelocity();
+        assertTrue(velocity.x > 0 && velocity.y > 0);
+        double ballX = 40 + BioBuzzConstants.INSTANCE.getRobotLength() / 2 + 2.25 + 0.001 * velocity.x;
+        double ballY = 35 - 4.5 + 0.004 * velocity.y;
+        hardware.configureFieldBalls(ballX + "," + ballY);
+
+        hardware.advancePhysics(0.005);
+        assertTrue("The ball is outside the intake again at the end of the step",
+                hardware.drive.getPosition().y - 4.5 > ballY);
+        hardware.drive.setPosition(new MotionVector(30, 110, 0));
+        hardware.advancePhysics(0.4);
+        assertEquals("The intake passed over the ball during the step", 3, hardware.ballsLoaded());
+    }
+
     @Test public void pickupRequiresNetInwardTravelAcrossARollerReversal() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
         hardware.drive.setPosition(new MotionVector(40, 35, 0));
@@ -632,6 +674,19 @@ public final class SimBiobuzzHardwareTest {
         assertEquals("The first ball should launch at the same speed", ticksUntilHit(1, unloaded), ticksUntilHit(1, loaded));
         assertTrue("The second ball should take longer to arrive while the wheel is recovering",
                 ticksUntilHit(2, loaded) > ticksUntilHit(2, unloaded));
+    }
+
+    private static SimBiobuzzHardware readyToCollect() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
+        hardware.intake.setPower(-1);
+        hardware.transfer.setPower(-1);
+        hardware.advancePhysics(0.65);
+        assertEquals(2, hardware.ballsLoaded());
+        hardware.configureFieldBalls("");
+        hardware.intake.setPower(1);
+        hardware.transfer.setPower(1);
+        hardware.advancePhysics(4);
+        return hardware;
     }
 
     private static SimBiobuzzHardware readyToShoot(double dropRpm) {

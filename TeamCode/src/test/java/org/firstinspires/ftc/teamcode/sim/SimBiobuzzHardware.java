@@ -414,7 +414,16 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             return;
         }
 
+        boolean needsPickup = action == FeedAction.COLLECT && offeredBalls == 0;
+        MotionVector start = needsPickup ? drive.getPosition() : null;
+        // A projectile that lands during this step cannot be swept as if it were already on the ground.
+        int groundedBalls = needsPickup ? fieldBalls.size() : 0;
         advanceBodies(seconds);
+        if (needsPickup) {
+            double contact = captureFieldBall(start, groundedBalls);
+            if (!Double.isFinite(contact)) return;
+            travel *= 1 - contact;
+        }
         advanceTransfer(action, travel);
     }
 
@@ -553,10 +562,6 @@ final class SimBiobuzzHardware extends SimHardwareMap {
 
     private void advanceTransfer(FeedAction action, double travel) {
         if (action == FeedAction.NONE) return;
-        if (action == FeedAction.COLLECT && offeredBalls == 0) {
-            captureFieldBall();
-            if (offeredBalls == 0) return;
-        }
         beginTransit(action);
         fullSpeedFeedSeconds += travel;
         if (fullSpeedFeedSeconds < action.fullSpeedSeconds) return;
@@ -600,25 +605,56 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         return balls < CAPACITY ? FeedAction.COLLECT : FeedAction.NONE;
     }
 
-    private void captureFieldBall() {
-        if (fieldBalls.isEmpty()) return;
-        MotionVector pose = drive.getPosition();
-        double cos = Math.cos(pose.theta);
-        double sin = Math.sin(pose.theta);
+    private double captureFieldBall(MotionVector start, int groundedBalls) {
+        if (groundedBalls == 0) return Double.POSITIVE_INFINITY;
+        MotionVector end = drive.getPosition();
+        double startCos = Math.cos(start.theta);
+        double startSin = Math.sin(start.theta);
+        double endCos = Math.cos(end.theta);
+        double endSin = Math.sin(end.theta);
         double front = BioBuzzConstants.INSTANCE.getRobotLength() / 2;
-        for (Iterator<Vector2D> it = fieldBalls.iterator(); it.hasNext();) {
-            Vector2D ball = it.next();
-            double dx = ball.x() - pose.x;
-            double dy = ball.y() - pose.y;
-            double forward = dx * cos + dy * sin;
-            double lateral = -dx * sin + dy * cos;
-            if (Math.abs(forward - front) <= INTAKE_REACH_INCHES
-                    && Math.abs(lateral) <= INTAKE_HALF_WIDTH_INCHES) {
-                it.remove();
-                offeredBalls++;
-                return;
+        double firstContact = Double.POSITIVE_INFINITY;
+        int capturedBall = -1;
+        for (int i = 0; i < groundedBalls; i++) {
+            Vector2D ball = fieldBalls.get(i);
+            double startX = ball.x() - start.x;
+            double startY = ball.y() - start.y;
+            double endX = ball.x() - end.x;
+            double endY = ball.y() - end.y;
+            double contact = intakeContactFraction(
+                    startX * startCos + startY * startSin - front,
+                    endX * endCos + endY * endSin - front,
+                    -startX * startSin + startY * startCos,
+                    -endX * endSin + endY * endCos);
+            if (contact < firstContact) {
+                capturedBall = i;
+                firstContact = contact;
             }
         }
+        if (capturedBall >= 0) {
+            fieldBalls.remove(capturedBall);
+            offeredBalls++;
+        }
+        return firstContact;
+    }
+
+    private static double intakeContactFraction(double forwardStart, double forwardEnd,
+                                                double lateralStart, double lateralEnd) {
+        // Interpolate the ball's relative position over the step and clip to the intake rectangle.
+        double entry = Math.max(0, Math.max(
+                axisEntryFraction(forwardStart, forwardEnd, INTAKE_REACH_INCHES),
+                axisEntryFraction(lateralStart, lateralEnd, INTAKE_HALF_WIDTH_INCHES)));
+        // Entry when tracing the same segment backwards gives each axis's forward exit.
+        double exit = Math.min(1, 1 - Math.max(
+                axisEntryFraction(forwardEnd, forwardStart, INTAKE_REACH_INCHES),
+                axisEntryFraction(lateralEnd, lateralStart, INTAKE_HALF_WIDTH_INCHES)));
+        return entry <= exit ? entry : Double.POSITIVE_INFINITY;
+    }
+
+    private static double axisEntryFraction(double start, double end, double halfWidth) {
+        if (end == start) return Math.abs(start) <= halfWidth ? 0 : Double.POSITIVE_INFINITY;
+        double edge = end > start ? -halfWidth : halfWidth;
+        return (edge - start) / (end - start);
     }
 
     private void placeEjectedBall() {

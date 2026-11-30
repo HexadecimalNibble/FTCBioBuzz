@@ -117,6 +117,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private long runNumber;
     double turretAngle;
     private Double turretEncoderOverrideVolts;
+    private Double flywheelEncoderOverrideTicksPerSecond;
     double physicalBlocker = BLOCKER_CLOSED_POSITION;
     private double blockerRate = (BLOCKER_OPEN_POSITION - BLOCKER_CLOSED_POSITION) / DEFAULT_BLOCKER_TRAVEL_SECONDS;
     private double fullSpeedFeedSeconds;
@@ -212,7 +213,12 @@ final class SimBiobuzzHardware extends SimHardwareMap {
 
         drive = register(new SimulatedMecanum(config));
         pinpoint = register("pinpoint", new BiobuzzSimPinpoint(drive, nanoTime));
-        flywheel = registerMotor("ShooterMotor1", 2, new SimMotor(6000, 28, battery));
+        flywheel = registerMotor("ShooterMotor1", 2, new SimMotor(6000, 28, battery) {
+            @Override public double getVelocity() {
+                return flywheelEncoderOverrideTicksPerSecond == null
+                        ? super.getVelocity() : flywheelEncoderOverrideTicksPerSecond;
+            }
+        });
         intake = registerMotor("IntakeMotor", 0, new SimMotor(2000, battery));
         transfer = registerMotor("TransferMotor", 1, new SimMotor(2000, battery));
         // The left-front motor channel reads the transfer encoder, independently of wheel motion.
@@ -313,6 +319,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     double blockerCommand() { return blockerServo.outputPosition(); }
 
     void overrideTurretEncoder(Double volts) { turretEncoderOverrideVolts = volts; }
+
+    void overrideFlywheelEncoder(Double ticksPerSecond) { flywheelEncoderOverrideTicksPerSecond = ticksPerSecond; }
 
     void offerIntakeBall() {
         offeredBalls++;

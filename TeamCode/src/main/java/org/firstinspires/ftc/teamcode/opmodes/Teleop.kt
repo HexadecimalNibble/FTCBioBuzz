@@ -400,6 +400,9 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
     } else if (!robot.shooter.turretFeedbackAllowsFeed()) {
       telemetry.addData("Turret feedback", "Paused. Check the encoder and press shoot again when ready.")
     }
+    if (!robot.shooter.movingShotAllowsFeed()) {
+      telemetry.addData("Moving shot", "No valid intercept. Check flywheel speed or slow down, then press shoot again.")
+    }
     if (fast != null) {
       telemetry.addData("Native Pinpoint samples (Hz)", "%.1f", poseRate)
       telemetry.addData("Pinpoint status", if (fast.poseIsFresh()) "fresh" else "waiting/stale")

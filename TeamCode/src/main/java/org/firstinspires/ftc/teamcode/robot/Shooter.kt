@@ -169,6 +169,8 @@ class Shooter : Mechanism {
 
   private var turretPIDOn = false
   private var shooterPIDOn = false
+  private var movingShotSolutionAvailable = false
+  private val movingShotUsesMeasuredRpm get() = shootOnMoveEnabled && projectileReferenceFlywheelRpm > 0.0
   var nativeTeleop: FastTeleop? = null
   var shooterPidUpdates = 0L
     private set
@@ -186,6 +188,7 @@ class Shooter : Mechanism {
   fun stopControl() {
     nativeTeleop = null
     autoAlign = false
+    movingShotSolutionAvailable = false
     turretPIDOn = false
     manualTurretCommanded = false
     manualTurretCommandedSinceSample = false
@@ -317,6 +320,9 @@ class Shooter : Mechanism {
 
   internal fun turretFeedbackAllowsFeed(): Boolean =
     turretFeedbackReady || (!turretPIDOn && !(autoAlign && turretAutoAlign))
+
+  internal fun movingShotAllowsFeed(): Boolean =
+    !(autoAlign && turretAutoAlign && shootOnMoveEnabled) || movingShotSolutionAvailable
 
   fun offsetTurretAlignmentRight() {
     hiveAlignmentTurretOffset += 1.0.degrees
@@ -452,6 +458,12 @@ class Shooter : Mechanism {
    * Automatically aligns the turret and shooter with the selected HIVE.
    */
   fun autoAlign(currentPosition: Pose) {
+    val flywheelVelocity = if (movingShotUsesMeasuredRpm) readFlywheelVelocity() else null
+    autoAlign(currentPosition, flywheelVelocity)
+  }
+
+  private fun autoAlign(currentPosition: Pose, flywheelVelocity: AngularVelocity?) {
+    movingShotSolutionAvailable = false
     val heading = currentPosition.heading()
     val offsetX = turretFBOffsetIn * cos(heading)
     val offsetY = turretFBOffsetIn * sin(heading)
@@ -463,7 +475,7 @@ class Shooter : Mechanism {
 
     // region Shoot on the Move
     val projectileSpeed =
-      if (shootOnMoveEnabled && ::velocitySupplier.isInitialized) estimateHorizontalProjectileSpeed() else 0.0
+      if (shootOnMoveEnabled && ::velocitySupplier.isInitialized) estimateHorizontalProjectileSpeed(flywheelVelocity) else 0.0
     if (projectileSpeed > 0.0 && projectileSpeed.isFinite()) {
       val fieldVelocity = velocitySupplier()
 
@@ -480,7 +492,7 @@ class Shooter : Mechanism {
         projectileSpeed = projectileSpeed
       )
 
-      // If no valid intercept exists, retain the direct aiming vector.
+      // Direct aim helps with spin-up while the feed waits for a valid intercept.
       if (flightTime != null) {
         val predictedAimX = dx - turretVx * flightTime
         val predictedAimY = dy - turretVy * flightTime
@@ -488,6 +500,7 @@ class Shooter : Mechanism {
         if (predictedAimX.isFinite() && predictedAimY.isFinite()) {
           aimX = predictedAimX
           aimY = predictedAimY
+          movingShotSolutionAvailable = true
         }
       }
     }
@@ -511,16 +524,18 @@ class Shooter : Mechanism {
     }
   }
 
-  private fun estimateHorizontalProjectileSpeed(): Double {
+  private fun estimateHorizontalProjectileSpeed(flywheelVelocity: AngularVelocity?): Double {
     val referenceSpeed = projectileHorizontalSpeedInPerSec
     val referenceRpm = projectileReferenceFlywheelRpm
-    if (referenceRpm <= 0 || !referenceRpm.isFinite() || referenceSpeed <= 0 || !referenceSpeed.isFinite()) {
-      return referenceSpeed
-    }
+    if (referenceSpeed <= 0 || !referenceSpeed.isFinite()) return 0.0
+    if (referenceRpm == 0.0) return referenceSpeed
+    if (referenceRpm < 0 || !referenceRpm.isFinite() || flywheelVelocity == null) return 0.0
+    return referenceSpeed * (flywheelVelocity.into(RotationsPerMinute) / referenceRpm)
+  }
+
+  private fun readFlywheelVelocity(): AngularVelocity {
     // A stale native stream must not switch the motor back to SDK reads mid-session.
-    val measuredRpm = nativeTeleop?.freshShooterRpm() ?: shooterMotor1.encoderVelocity.into(RotationsPerMinute)
-    val scaledSpeed = referenceSpeed * (measuredRpm / referenceRpm)
-    return if (scaledSpeed > 0.0 && scaledSpeed.isFinite()) scaledSpeed else referenceSpeed
+    return nativeTeleop?.let { it.freshShooterRpm().rpm } ?: shooterMotor1.encoderVelocity
   }
 
   /**
@@ -543,9 +558,13 @@ class Shooter : Mechanism {
   override fun periodic() {
     updateTurretAngle()
 
-    if (autoAlign && ::poseSupplier.isInitialized) {
-      poseSupplier()?.let { autoAlign(it) }
-    }
+    val fast = nativeTeleop
+    val aimPose = if (autoAlign && ::poseSupplier.isInitialized) poseSupplier() else null
+    val sdkVelocityControl = fast == null && (shooterPIDOn || (aimPose != null && shooterAutoAlign))
+    val needsMovingShotRpm = aimPose != null && movingShotUsesMeasuredRpm
+    val motorVelocity = if (sdkVelocityControl || needsMovingShotRpm) readFlywheelVelocity() else null
+    if (aimPose != null) autoAlign(aimPose, motorVelocity)
+    else movingShotSolutionAvailable = false
 
     // region Turret PID
     if (turretPIDOn) manualTurretCommanded = false
@@ -572,14 +591,12 @@ class Shooter : Mechanism {
     }
     // endregion
     // region Shooter Motor PID
-    val fast = nativeTeleop
     if (shooterPIDOn && fast != null) {
       fast.shooterTarget(targetShooterVelocity.baseUnitMagnitude, shooterP, shooterD, shooterkV)
-    } else if (shooterPIDOn) {
+    } else if (shooterPIDOn && motorVelocity != null && motorVelocity.baseUnitMagnitude.isFinite()) {
       shooterMotorPID.coefficients.kP = shooterP
       shooterMotorPID.coefficients.kD = shooterD
 
-      val motorVelocity = shooterMotor1.encoderVelocity
       // Only velocity feedforward is configured for this motor.
       val motorFF = shooterkV * targetShooterVelocity.baseUnitMagnitude
       val velocityError = (targetShooterVelocity - motorVelocity).baseUnitMagnitude
@@ -589,6 +606,9 @@ class Shooter : Mechanism {
       shooterMotor1.throttle = shooterPower
       shooterPidUpdates++
 //      shooterMotor2.throttle = shooterPower
+    } else if (shooterPIDOn) {
+      shooterMotorPID.reset()
+      shooterMotor1.throttle = 0.0
     }
     // endregion
   }

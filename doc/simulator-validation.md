@@ -87,6 +87,13 @@ evidence. A ball still in flight when Teleop starts can finish its flight,
 and the Teleop hit counter only includes shots launched during Teleop.
 The moving-shot tests require a shot launched while moving to reach the
 selected cell for each alliance. AdvantageScope reports hits per cell.
+Automatic moving-shot feed requires a finite intercept. In RPM-scaled mode,
+zero, reversed, or non-finite flywheel speed prevents a shot. After feedback
+recovers, the driver needs to press shoot again. A zero reference RPM
+selects fixed-speed compensation, which still requires a reachable
+intercept. The desktop tests inject lost velocity through the FTC motor
+encoder interface. A non-finite SDK reading also stops closed-loop flywheel
+power until a finite reading returns.
 The simulator's planar cell centers are fixed independently of the robot's
 aim coordinates. The default planar model checks the flight path between
 physics samples for the first cell it crosses.

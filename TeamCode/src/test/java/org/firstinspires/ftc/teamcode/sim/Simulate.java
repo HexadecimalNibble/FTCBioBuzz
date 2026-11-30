@@ -519,6 +519,57 @@ public final class Simulate {
     }
 
     @Test(timeout = 10000)
+    public void movingShotCancelsOnLostFlywheelFeedbackAndRequiresAFreshPress() throws Exception {
+        enableMovingShotScenario();
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        mode.gamepad2.triangle = true;
+        mode.gamepad1.left_stick_x = -0.22f;
+        runUntil(() -> hardware.flywheel.getRPM() > 1400 && hardware.drive.getVelocity().magnitude() > 5, 2500);
+        mode.gamepad2.triangle = false;
+        mode.gamepad2.cross = true;
+        mode.loop();
+        assertTrue("The test needs an active shot", hardware.intake.getPower() > 0);
+
+        hardware.overrideFlywheelEncoder(0.0);
+        mode.loop();
+        assertFeedStopped();
+
+        hardware.overrideFlywheelEncoder(Double.NaN);
+        mode.loop();
+        assertFeedStopped();
+        assertEquals(0, hardware.flywheel.getPower(), 0);
+
+        hardware.overrideFlywheelEncoder(null);
+        mode.loop();
+        assertFeedStopped();
+        mode.gamepad2.cross = false;
+        mode.loop();
+        mode.gamepad2.cross = true;
+        mode.loop();
+        assertTrue("A fresh press with usable flywheel feedback should feed", hardware.intake.getPower() > 0);
+    }
+
+    @Test public void movingShotRequiresAReachableInterceptWithFixedSpeed() {
+        enableMovingShotScenario();
+        Shooter.projectileReferenceFlywheelRpm = 0;
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        mode.gamepad2.triangle = true;
+        mode.loop();
+        mode.gamepad2.triangle = false;
+        mode.gamepad2.cross = true;
+        mode.loop();
+        assertTrue("Fixed-speed lead can compute an intercept without waiting for measured RPM",
+                hardware.intake.getPower() > 0);
+
+        // Moving straight away faster than the calibrated projectile can travel leaves no positive intercept.
+        mode.robot.getShooter().setVelocitySupplier(() -> new Velocity(-1000, 0, 0));
+        mode.loop();
+        assertFeedStopped();
+    }
+
+    @Test(timeout = 10000)
     public void invalidTurretFeedbackStopsAutomaticFeedAndRequiresANewShootPress() throws Exception {
         startMode(new SimNextOpMode.TeleopMode());
         mode.start();

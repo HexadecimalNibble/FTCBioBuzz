@@ -45,7 +45,7 @@ class BiobuzzRobot : NextRobot {
   }.requiring(intake, transfer)
 
   fun autoShoot(canFeed: () -> Boolean = { true }): Command = command {
-    fun feedAllowed() = canFeed() && shooter.turretFeedbackAllowsFeed()
+    fun feedAllowed() = canFeed() && shooter.turretFeedbackAllowsFeed() && shooter.movingShotAllowsFeed()
     if (!feedAllowed()) return@command
     try {
       shooter.disengageBlocker()

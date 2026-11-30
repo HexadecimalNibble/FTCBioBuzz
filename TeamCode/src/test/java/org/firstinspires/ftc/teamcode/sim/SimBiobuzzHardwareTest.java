@@ -367,6 +367,35 @@ public final class SimBiobuzzHardwareTest {
         assertEquals("The intake should collect the ball after reaching it", 3, hardware.ballsLoaded());
     }
 
+    @Test public void pickupRequiresNetInwardTravelAcrossARollerReversal() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
+        hardware.drive.setPosition(new MotionVector(40, 35, 0));
+        hardware.intake.setPower(-1);
+        hardware.transfer.setPower(-1);
+        hardware.advancePhysics(0.65);
+        assertEquals(2, hardware.ballsLoaded());
+
+        hardware.transfer.setPower(1);
+        hardware.advancePhysics(0.9);
+        hardware.configureFieldBalls("50,35");
+        hardware.intake.setPower(1);
+        hardware.advancePhysics(0.085);
+        double reversePosition = hardware.intake.getRawRevolutions();
+        assertTrue(hardware.intake.getRPM() < 0);
+
+        hardware.advancePhysics(0.003);
+        assertTrue(hardware.intake.getRPM() > 0);
+        assertTrue(hardware.intake.getRawRevolutions() < reversePosition);
+
+        hardware.drive.setPosition(new MotionVector(20, 35, 0));
+        hardware.advancePhysics(0.6);
+        assertEquals("The intake was still moving outward on balance when it could reach the ball",
+                2, hardware.ballsLoaded());
+        hardware.drive.setPosition(new MotionVector(40, 35, 0));
+        hardware.advancePhysics(0.5);
+        assertEquals(3, hardware.ballsLoaded());
+    }
+
     @Test public void stationaryShotIntoOneCellDoesNotRegisterForAnotherCell() {
         SimBiobuzzHardware hardware = readyToShoot(0);
         hardware.drive.setPosition(new MotionVector(15, 86, 0));
@@ -457,6 +486,26 @@ public final class SimBiobuzzHardwareTest {
         hardware.advancePhysics(0.1885);
         assertEquals("The gate has been clear for less than one ball's transit", 0, hardware.shots);
         hardware.advancePhysics(0.004);
+        assertEquals(1, hardware.shots);
+    }
+
+    @Test public void shotWaitsForTheSlowerRollerToTravelFarEnoughDuringSpinUp() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
+        hardware.flywheel.setPower(0.5);
+        hardware.get(Servo.class, "BlockerServo").setPosition(Shooter.BLOCKER_RETRACTED_POSITION);
+        hardware.advancePhysics(2);
+
+        hardware.intake.setPower(1);
+        hardware.transfer.setPower(0.75);
+        hardware.advancePhysics(0.47);
+
+        double requiredRevolutions = 0.20 * hardware.transfer.getMaxRPM() / 60;
+        assertTrue(hardware.intake.getRawRevolutions() > requiredRevolutions);
+        assertTrue(hardware.transfer.getRawRevolutions() < requiredRevolutions);
+        assertEquals("The transfer has not turned far enough to launch the ball", 0, hardware.shots);
+
+        hardware.advancePhysics(0.004);
+        assertTrue(hardware.transfer.getRawRevolutions() > requiredRevolutions);
         assertEquals(1, hardware.shots);
     }
 

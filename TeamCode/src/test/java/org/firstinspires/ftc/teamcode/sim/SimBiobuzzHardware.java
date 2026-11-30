@@ -399,20 +399,23 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     }
 
     private void advancePlant(double seconds, boolean gateOpen) {
+        double intakeStart = intake.getRawRevolutions();
+        double transferStart = transfer.getRawRevolutions();
         intake.update(seconds);
         transfer.update(seconds);
-        double intakeSpeed = intake.getRPM() / intake.getMaxRPM();
-        double transferSpeed = transfer.getRPM() / transfer.getMaxRPM();
-        FeedAction action = feedAction(intakeSpeed, transferSpeed, gateOpen);
-        // A ball can only move through the pair as fast as its slower roller.
-        double feedRate = Math.min(Math.abs(intakeSpeed), Math.abs(transferSpeed));
+        // Convert signed shaft turns to equivalent travel time at nominal speed.
+        double intakeTravel = (intake.getRawRevolutions() - intakeStart) * 60 / intake.getMaxRPM();
+        double transferTravel = (transfer.getRawRevolutions() - transferStart) * 60 / transfer.getMaxRPM();
+        FeedAction action = feedAction(intakeTravel, transferTravel, gateOpen);
+        double travel = Math.min(Math.abs(intakeTravel), Math.abs(transferTravel));
         if (action == FeedAction.SHOOT) {
-            advanceShooting(seconds, feedRate);
+            // Approximate release within this interval using its average travel rate.
+            advanceShooting(seconds, travel / seconds);
             return;
         }
 
         advanceBodies(seconds);
-        advanceTransfer(action, seconds * feedRate);
+        advanceTransfer(action, travel);
     }
 
     private void advanceBodies(double seconds) {
@@ -587,12 +590,12 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         }
     }
 
-    private FeedAction feedAction(double intakeSpeed, double transferSpeed, boolean gateOpen) {
+    private FeedAction feedAction(double intakeTravel, double transferTravel, boolean gateOpen) {
         if (Math.abs(intake.getPower()) <= 0.2 || Math.abs(transfer.getPower()) <= 0.2) {
             return FeedAction.NONE;
         }
-        if (intakeSpeed < 0 && transferSpeed < 0 && balls > 0) return FeedAction.EJECT;
-        if (intakeSpeed <= 0 || transferSpeed <= 0) return FeedAction.NONE;
+        if (intakeTravel < 0 && transferTravel < 0 && balls > 0) return FeedAction.EJECT;
+        if (intakeTravel <= 0 || transferTravel <= 0) return FeedAction.NONE;
         if (gateOpen) return balls > 0 ? FeedAction.SHOOT : FeedAction.NONE;
         return balls < CAPACITY ? FeedAction.COLLECT : FeedAction.NONE;
     }

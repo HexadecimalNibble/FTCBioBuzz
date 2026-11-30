@@ -69,10 +69,12 @@ selected cell for each alliance. AdvantageScope reports hits per cell.
 The simulator's planar cell centers are fixed independently of the robot's
 aim coordinates. By default, hit detection uses horizontal alignment.
 [FIRST BIOBUZZ arena manual](https://ftc-resources.firstinspires.org/ftc/game/manual-09)
-Simulated balls travel at the slower of the intake and transfer roller
-speeds. This makes spin-up, reversal, and reduced power affect collection and
-feed timing. A paused path retains its partial travel, including across
-STOP and Teleop INIT. An actual change of transport path starts a new transit.
+Simulated ball transport uses the actual shaft turns in each physics step,
+limited by the roller that traveled less relative to its nominal speed.
+The rollers must travel in the same direction for the ball to move. This
+makes spin-up, reversal, and reduced power affect collection and feed timing.
+A paused path retains its partial travel, including across STOP and Teleop
+INIT. An actual change of transport path starts a new transit.
 The model freezes ball travel while the roller commands are off. The
 full-speed transit times still need measured robot data.
 The blocker takes time to travel between its commanded positions. Feed
@@ -83,7 +85,8 @@ measured travel time for the interactive or calibration runs. The model
 uses the same speed in both directions.
 When a physics step crosses the gate clearance point, the simulator
 advances the blocked and clear portions separately.
-The simulator also splits a step at the modeled release of each ball.
+The simulator also estimates each release within a step from the average
+roller travel rate and splits the step at that moment.
 The projectile inherits the chassis motion and turret angle at release.
 Any configured flywheel loss starts at release, and the motor and ball
 advance for the rest of that step.

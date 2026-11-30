@@ -543,6 +543,70 @@ public final class Simulate {
         assertEquals(0.03, shooter.getTotalTurretAngle().getBaseUnitMagnitude(), 0.003);
     }
 
+    @Test public void unobservedManualTurretTurnRequiresZeroBeforeAutomaticShooting() {
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        mode.loop();
+        CRServo left = hardware.get(CRServo.class, "LTurretServo");
+        hardware.overrideTurretEncoder(Double.NaN);
+        mode.gamepad2.right_trigger = 1;
+        mode.loop();
+        assertTrue("Manual control should remain available with invalid feedback", Math.abs(left.getPower()) > 0);
+        hardware.advancePhysics(3);
+        assertTrue("A complete turn cannot be counted from the returning voltage alone",
+                Math.abs(hardware.turretAngle) > 2 * Math.PI);
+        mode.gamepad2.right_trigger = 0;
+        mode.loop();
+        hardware.overrideTurretEncoder(null);
+        mode.gamepad2.triangle = true;
+        mode.loop();
+        mode.gamepad2.triangle = false;
+        mode.gamepad2.cross = true;
+        mode.loop();
+        assertFeedStopped();
+        assertEquals(0, left.getPower(), 0);
+
+        // Place the turret at its known physical zero before using the driver shortcut.
+        hardware.turretAngle = Math.rint(hardware.turretAngle / (2 * Math.PI)) * (2 * Math.PI);
+        mode.gamepad2.cross = false;
+        mode.gamepad2.back = true;
+        mode.gamepad2.share = true;
+        mode.gamepad2.right_trigger = 0.5f;
+        mode.loop();
+        for (int sample = 0; sample < 2; sample++) {
+            mode.loop();
+            assertEquals("The zero shortcut must not command manual power", 0, left.getPower(), 0);
+        }
+        mode.gamepad2.back = false;
+        mode.gamepad2.share = false;
+        mode.gamepad2.right_trigger = 0;
+        mode.loop();
+        mode.gamepad2.cross = true;
+        mode.loop();
+        assertTrue("Automatic feeding should recover after the operator zeroes the turret", hardware.intake.getPower() > 0);
+    }
+
+    @Test public void turretFeedbackFaultOnManualTriggerReleaseLosesTheReference() {
+        startMode(new SimNextOpMode.TeleopMode());
+        mode.start();
+        mode.loop();
+        CRServo left = hardware.get(CRServo.class, "LTurretServo");
+        mode.gamepad2.right_trigger = 1;
+        mode.loop();
+        assertTrue(Math.abs(left.getPower()) > 0);
+        hardware.advancePhysics(0.1);
+        mode.gamepad2.right_trigger = 0;
+        hardware.overrideTurretEncoder(Double.NaN);
+        mode.loop();
+
+        hardware.overrideTurretEncoder(null);
+        mode.gamepad2.ps = true;
+        mode.gamepad2.right_trigger = 0.5f;
+        mode.loop();
+        mode.loop();
+        assertEquals("Automatic positioning needs an established reference", 0, left.getPower(), 0);
+    }
+
     @Test public void rejectedTurretSampleRestartsTheZeroingWindow() {
         startMode(new SimNextOpMode.TeleopMode());
         mode.start();

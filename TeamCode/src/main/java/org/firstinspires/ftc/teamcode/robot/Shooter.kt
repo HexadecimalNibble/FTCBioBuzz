@@ -126,7 +126,11 @@ class Shooter : Mechanism {
   private var turretZeroCandidate: Angle? = null
   private var turretZeroStableSamples = 0
   private var turretFeedbackValid = false
-  private val turretFeedbackReady get() = turretFeedbackValid && !turretZeroPending
+  private var manualTurretCommanded = false
+  private var manualTurretCommandedSinceSample = false
+  internal var turretReferenceLost = false
+    private set
+  private val turretFeedbackReady get() = turretFeedbackValid && !turretZeroPending && !turretReferenceLost
 
   private val turretPID = PIDController(
     kP = turretP,
@@ -183,6 +187,8 @@ class Shooter : Mechanism {
     nativeTeleop = null
     autoAlign = false
     turretPIDOn = false
+    manualTurretCommanded = false
+    manualTurretCommandedSinceSample = false
     StopActions.runAll(::stopShooter, { leftTurretServo.power = 0.0 }, { rightTurretServo.power = 0.0 })
   }
 
@@ -190,6 +196,9 @@ class Shooter : Mechanism {
   fun resetTurretAngle() {
     // Disable the PID while resetting.
     turretPIDOn = false
+    manualTurretCommanded = false
+    manualTurretCommandedSinceSample = false
+    turretReferenceLost = false
 
     leftTurretServo.power = 0.0
     rightTurretServo.power = 0.0
@@ -210,12 +219,18 @@ class Shooter : Mechanism {
    */
   fun updateTurretAngle() {
     val radians = leftTurretServo.angle.baseUnitMagnitude
+    val manualTurretTravelPossible = manualTurretCommanded || manualTurretCommandedSinceSample
+    manualTurretCommandedSinceSample = false
     turretFeedbackValid = radians.isFinite() && radians in 0.0..TURRET_ENCODER_MAX_RADIANS
-    if (!turretFeedbackValid) {
+    if (!turretFeedbackValid && manualTurretTravelPossible && prevRawTurretAngle != null) {
+      turretReferenceLost = true
+    }
+    if (!turretFeedbackValid || (turretZeroPending && manualTurretTravelPossible)) {
       turretZeroCandidate = null
       turretZeroStableSamples = 0
       return
     }
+    if (turretReferenceLost) return
     val rawAngle = radians.coerceAtMost(2 * PI).radians
 
     // Wait for three consistent readings before establishing zero.
@@ -515,6 +530,12 @@ class Shooter : Mechanism {
   fun setTurretPower(power: Double) {
     turretPIDOn = false
     autoAlign = false
+    // Retain powered travel until the next reading, even when the driver releases the trigger.
+    manualTurretCommandedSinceSample = manualTurretCommandedSinceSample || manualTurretCommanded
+    manualTurretCommanded = power != 0.0
+    if (!turretFeedbackValid && manualTurretCommanded && prevRawTurretAngle != null) {
+      turretReferenceLost = true
+    }
     leftTurretServo.power = power
     rightTurretServo.power = power
   }
@@ -527,6 +548,7 @@ class Shooter : Mechanism {
     }
 
     // region Turret PID
+    if (turretPIDOn) manualTurretCommanded = false
     if (turretPIDOn && !turretFeedbackReady) {
       turretPID.reset()
       StopActions.runAll({ leftTurretServo.power = 0.0 }, { rightTurretServo.power = 0.0 })

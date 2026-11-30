@@ -333,7 +333,9 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
 
     val turretInput = rightTrigger - leftTrigger
 
-    val manualTurretActive = !gamepad2.ps && !gamepad2.options && (rightTrigger > 0.02 || leftTrigger > 0.02)
+    val zeroingWithRightTrigger = gamepad2.share && rightTrigger > 0.02
+    val manualTurretActive =
+      !gamepad2.ps && !gamepad2.options && !zeroingWithRightTrigger && (rightTrigger > 0.02 || leftTrigger > 0.02)
 
     if (manualTurretActive) {
       // Deadband to prevent accidental movement
@@ -393,7 +395,9 @@ class Teleop private constructor(val robot: BiobuzzRobot, private val stopHook: 
     telemetry.addData("Drive rate (Hz)", "%.1f", driveRate)
     telemetry.addData("Observed gamepad updates (Hz)", "%.1f", gamepadRate)
     if (!canFeedShot()) telemetry.addData("Auto-aim", "Paused. Press shoot again after Pinpoint recovers.")
-    if (!robot.shooter.turretFeedbackAllowsFeed()) {
+    if (robot.shooter.turretReferenceLost) {
+      telemetry.addData("Turret feedback", "Reset turret zero at a known heading before automatic aiming.")
+    } else if (!robot.shooter.turretFeedbackAllowsFeed()) {
       telemetry.addData("Turret feedback", "Paused. Check the encoder and press shoot again when ready.")
     }
     if (fast != null) {

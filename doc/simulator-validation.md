@@ -74,11 +74,13 @@ ports. The model rounds each encoder's calibrated signal to millivolts and
 wraps it once per revolution. Tests inject non-finite and out-of-range
 feedback through the analog input. The robot retains its last good angle,
 pauses closed-loop turret positioning and stops a feed using that control.
-An interrupted zero requires three new stable readings. Teleop requires a
-fresh shoot press after recovery. A failed read that returns an in-range
-voltage still needs independent detection or hardware evidence. A ball
-still in flight when Teleop starts can finish its flight, and the Teleop hit
-counter only includes shots launched during Teleop.
+If manual movement could have gone untracked, automatic aiming waits for
+the driver to reset turret zero at a known heading. An interrupted zero
+requires three new stable readings with manual turret power released.
+Teleop requires a fresh shoot press after recovery. A failed read that
+returns an in-range voltage still needs independent detection or hardware
+evidence. A ball still in flight when Teleop starts can finish its flight,
+and the Teleop hit counter only includes shots launched during Teleop.
 The moving-shot tests require a shot launched while moving to reach the
 selected cell for each alliance. AdvantageScope reports hits per cell.
 The simulator's planar cell centers are fixed independently of the robot's

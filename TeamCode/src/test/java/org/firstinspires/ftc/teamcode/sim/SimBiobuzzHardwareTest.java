@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.sim;
 
 import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.CRServo;
+import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple.Direction;
 import com.qualcomm.robotcore.hardware.DigitalChannel;
@@ -81,6 +82,47 @@ public final class SimBiobuzzHardwareTest {
         hardware.advancePhysics(0.5);
         assertTrue("Wrong wheel direction should rotate the chassis",
                 Math.abs(hardware.drive.getPosition().theta - forward.theta) > 0.05);
+    }
+
+    @Test public void disabledWheelsOnlyApplyEffortAfterTheyAreReenabled() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
+        MotionVector start = hardware.drive.getPosition();
+        driveForward(hardware, Direction.REVERSE);
+        String[] wheelNames = {"LFMotor", "RFMotor", "LBMotor", "RBMotor"};
+        for (String name : wheelNames) {
+            DcMotorEx motor = hardware.get(DcMotorEx.class, name);
+            motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+            motor.setMotorDisable();
+        }
+
+        hardware.advancePhysics(0.25);
+        assertEquals("A stored drive command must not propel a disabled wheel",
+                start.x, hardware.drive.getPosition().x, 1e-6);
+        for (String name : wheelNames) {
+            DcMotorEx motor = hardware.get(DcMotorEx.class, name);
+            assertFalse(motor.isMotorEnabled());
+            assertEquals(0.5, motor.getPower(), 0);
+            assertEquals(DcMotor.ZeroPowerBehavior.BRAKE, motor.getZeroPowerBehavior());
+            motor.setMotorEnable();
+            assertTrue(motor.isMotorEnabled());
+        }
+        hardware.advancePhysics(0.25);
+        assertTrue(hardware.drive.getPosition().x > start.x + 1.0);
+    }
+
+    @Test public void newPowerCommandReenablesADisabledWheelOrRoller() {
+        SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
+        for (String name : new String[] {"LFMotor", "TransferMotor"}) {
+            DcMotorEx motor = hardware.get(DcMotorEx.class, name);
+            motor.setPower(0.5);
+            motor.setMotorDisable();
+            assertFalse(motor.isMotorEnabled());
+            motor.setPower(0.5);
+            assertFalse(name + " should stay disabled for a cached power command", motor.isMotorEnabled());
+            motor.setPower(0.6);
+            assertTrue(name + " must reenable when the hub receives a new power command", motor.isMotorEnabled());
+            assertTrue(((DcMotorEx) hardware.get(name)).isMotorEnabled());
+        }
     }
 
     @Test public void headingResetChangesOdometryWithoutMovingTheChassis() {
@@ -570,6 +612,25 @@ public final class SimBiobuzzHardwareTest {
         hardware.advancePhysics(0.004);
         assertTrue(hardware.transfer.getRawRevolutions() > requiredRevolutions);
         assertEquals(1, hardware.shots);
+    }
+
+    @Test public void disabledRollerPausesFeedWhileItsShaftCoasts() {
+        for (String name : new String[] {"IntakeMotor", "TransferMotor"}) {
+            SimBiobuzzHardware hardware = readyToShoot(0);
+            DcMotorEx motor = hardware.get(DcMotorEx.class, name);
+            hardware.advancePhysics(0.19);
+            assertEquals(0, hardware.shots);
+            motor.setMotorDisable();
+            hardware.advancePhysics(0.15);
+
+            assertEquals(1, motor.getPower(), 0);
+            assertTrue("The disabled shaft still has momentum", motor.getVelocity() > 0);
+            assertEquals(name + " is disabled and should pause the ball feed", 0, hardware.shots);
+
+            motor.setMotorEnable();
+            hardware.advancePhysics(0.08);
+            assertEquals("The ball resumes the remaining travel on reenable", 1, hardware.shots);
+        }
     }
 
     @Test public void feedKeepsTheClearPortionOfAClosingGateStep() {

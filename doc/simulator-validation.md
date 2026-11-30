@@ -76,8 +76,12 @@ The rollers must travel in the same direction for the ball to move. This
 makes spin-up, reversal, and reduced power affect collection and feed timing.
 A paused path retains its partial travel, including across STOP and Teleop
 INIT. An actual change of transport path starts a new transit.
-The model freezes ball travel while the roller commands are off. The
-full-speed transit times still need measured robot data.
+The model freezes ball travel while either roller is disabled or its command
+is off, while the shafts can coast. Disabled wheels also coast. The adapter
+keeps the configured command and applies it when the channel is enabled.
+A fresh power update also enables the channel, matching the FTC SDK's
+Lynx power-command path. [FTC SDK 12.0.0 hardware sources](https://repo.maven.apache.org/maven2/org/firstinspires/ftc/Hardware/12.0.0/Hardware-12.0.0-sources.jar)
+The full-speed transit times and disabled ball behavior still need robot data.
 The blocker takes time to travel between its commanded positions. Feed
 checks use the simulated gate position, and AdvantageScope logs that
 position alongside the command. The default travel time is an estimated

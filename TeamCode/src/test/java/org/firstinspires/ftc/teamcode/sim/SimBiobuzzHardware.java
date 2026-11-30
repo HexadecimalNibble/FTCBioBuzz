@@ -2,13 +2,14 @@ package org.firstinspires.ftc.teamcode.sim;
 
 import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.CRServoImplEx;
+import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorImplEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.DigitalChannel;
-import com.qualcomm.robotcore.hardware.HardwareDevice;
 import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.ServoImplEx;
+import com.qualcomm.robotcore.util.LastKnown;
 import org.codeblooded.ftcodesim.ascope.SeasonField;
 import org.codeblooded.ftcodesim.ascope.SourceType;
 import org.codeblooded.ftcodesim.ascope.boundaries.MotionVector;
@@ -32,7 +33,6 @@ import org.psilynx.psikit.core.wpi.math.Rotation3d;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.EnumMap;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -79,7 +79,6 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     final SimMotor transfer;
     private final SimVoltageSensor battery;
     private final double flywheelShotDropRpm;
-    private final Map<String, DcMotorImplEx> nextMotors = new HashMap<>();
     private final List<Wheel> wheels = new ArrayList<>();
     private long lastUpdateNanos;
     private Long disabledSinceNanos;
@@ -190,12 +189,9 @@ final class SimBiobuzzHardware extends SimHardwareMap {
 
         drive = register(new SimulatedMecanum(config));
         pinpoint = register("pinpoint", new BiobuzzSimPinpoint(drive, pinpointTime));
-        flywheel = register("ShooterMotor1", new SimMotor(6000, 28, battery));
-        intake = register("IntakeMotor", new SimMotor(2000, battery));
-        transfer = register("TransferMotor", new SimMotor(2000, battery));
-        nextMotor("ShooterMotor1", flywheel);
-        nextMotor("IntakeMotor", intake);
-        nextMotor("TransferMotor", transfer);
+        flywheel = registerMotor("ShooterMotor1", new SimMotor(6000, 28, battery));
+        intake = registerMotor("IntakeMotor", new SimMotor(2000, battery));
+        transfer = registerMotor("TransferMotor", new SimMotor(2000, battery));
         DcMotorImplEx counter = wheel(config.frontLeftMotorName, -1);
         wheel(config.frontRightMotorName, 1);
         wheel(config.backLeftMotorName, -1);
@@ -250,6 +246,10 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             // A new autonomous scenario will place the robot at its selected start.
             MotionVector fieldPose = drive.getPosition();
             drive.reset();
+            for (Wheel wheel : wheels) {
+                wheel.clearCommand();
+                wheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+            }
             drive.setPosition(fieldPose);
             balls = CAPACITY;
             offeredBalls = 0;
@@ -270,10 +270,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
 
     void resetAt(long now) {
         // Reset controls without clearing position, momentum, or encoder travel.
-        for (Wheel wheel : wheels) {
-            wheel.physical.setPower(0.0);
-            wheel.direction = DcMotorSimple.Direction.FORWARD;
-        }
+        for (Wheel wheel : wheels) wheel.clearCommand();
         stopMotor(flywheel);
         stopMotor(intake);
         stopMotor(transfer);
@@ -466,17 +463,32 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         SimDrivetrainMotor physical = get(SimDrivetrainMotor.class, name);
         Wheel wheel = new Wheel(physical, mountingSign);
         wheels.add(wheel);
-        DcMotorImplEx controller = nextMotor(name, physical);
+        DcMotorImplEx controller = motorAdapter(physical);
         doAnswer(call -> {
             wheel.direction = call.getArgument(0);
             return null;
         }).when(controller).setDirection(any(DcMotorSimple.Direction.class));
         doAnswer(call -> wheel.direction).when(controller).getDirection();
         doAnswer(call -> {
-            physical.setPower((double) call.getArgument(0) * wheel.motorSign());
+            wheel.setPower(call.getArgument(0));
             return null;
         }).when(controller).setPower(anyDouble());
-        doAnswer(call -> physical.getPower() * wheel.motorSign()).when(controller).getPower();
+        doAnswer(call -> wheel.getPower()).when(controller).getPower();
+        doAnswer(call -> {
+            wheel.setEnabled(true);
+            return null;
+        }).when(controller).setMotorEnable();
+        doAnswer(call -> {
+            wheel.setEnabled(false);
+            return null;
+        }).when(controller).setMotorDisable();
+        doAnswer(call -> wheel.enabled).when(controller).isMotorEnabled();
+        doAnswer(call -> {
+            wheel.setZeroPowerBehavior(call.getArgument(0));
+            return null;
+        }).when(controller).setZeroPowerBehavior(any(DcMotor.ZeroPowerBehavior.class));
+        doAnswer(call -> wheel.zeroPowerBehavior).when(controller).getZeroPowerBehavior();
+        configurePowerFloat(controller);
         register(name, controller);
         return controller;
     }
@@ -484,7 +496,11 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private static final class Wheel {
         final SimDrivetrainMotor physical;
         final int mountingSign;
+        final LastKnown<Double> lastPower = new LastKnown<>();
         DcMotorSimple.Direction direction = DcMotorSimple.Direction.FORWARD;
+        DcMotor.ZeroPowerBehavior zeroPowerBehavior = DcMotor.ZeroPowerBehavior.FLOAT;
+        boolean enabled = true;
+        double commandedPower;
 
         Wheel(SimDrivetrainMotor physical, int mountingSign) {
             this.physical = physical;
@@ -494,19 +510,81 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         int motorSign() {
             return direction == DcMotorSimple.Direction.REVERSE ? -mountingSign : mountingSign;
         }
+
+        void setPower(double power) {
+            double physicalPower = clipPower(power) * motorSign();
+            if (!lastPower.updateValue(physicalPower)) return;
+            commandedPower = physicalPower;
+            setEnabled(true);
+        }
+
+        double getPower() {
+            lastPower.updateValue(commandedPower);
+            return commandedPower * motorSign();
+        }
+
+        void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+            physical.setPower(enabled ? commandedPower : 0);
+            physical.setZeroPowerBehavior(enabled ? zeroPowerBehavior : DcMotor.ZeroPowerBehavior.FLOAT);
+        }
+
+        void setZeroPowerBehavior(DcMotor.ZeroPowerBehavior behavior) {
+            if (behavior == DcMotor.ZeroPowerBehavior.UNKNOWN) return;
+            zeroPowerBehavior = behavior;
+            if (enabled) physical.setZeroPowerBehavior(behavior);
+        }
+
+        void clearCommand() {
+            commandedPower = 0;
+            lastPower.invalidate();
+            physical.setPower(0);
+            direction = DcMotorSimple.Direction.FORWARD;
+        }
     }
 
-    private DcMotorImplEx nextMotor(String name, DcMotorEx motor) {
-        DcMotorImplEx adapter = mock(DcMotorImplEx.class,
-                withSettings().stubOnly().defaultAnswer(delegatesTo(motor)));
-        nextMotors.put(name, adapter);
-        return adapter;
+    private SimMotor registerMotor(String name, SimMotor motor) {
+        DcMotorImplEx adapter = motorAdapter(motor);
+        LastKnown<Double> lastPower = new LastKnown<>();
+        doAnswer(call -> {
+            double power = clipPower(call.getArgument(0));
+            // Lynx sends fresh power commands and then enables the channel. A cached repeat is a no-op.
+            boolean newCommand = lastPower.updateValue(signedPower(motor, power)) || power != motor.getPower();
+            motor.setPower(power);
+            if (newCommand && motor.getMode() != DcMotor.RunMode.STOP_AND_RESET_ENCODER) motor.setMotorEnable();
+            return null;
+        }).when(adapter).setPower(anyDouble());
+        doAnswer(call -> {
+            double power = motor.getPower();
+            lastPower.updateValue(signedPower(motor, power));
+            return power;
+        }).when(adapter).getPower();
+        configurePowerFloat(adapter);
+        register(name, adapter);
+        return motor;
     }
 
-    @Override public HardwareDevice get(String name) {
-        // NextFTC uses the untyped lookup and casts to the concrete SDK class.
-        DcMotorImplEx motor = nextMotors.get(name);
-        return motor == null ? super.get(name) : motor;
+    private static double signedPower(SimMotor motor, double power) {
+        return motor.getDirection() == DcMotorSimple.Direction.REVERSE ? -power : power;
+    }
+
+    private static double clipPower(double power) {
+        return Double.isFinite(power) ? Math.max(-1, Math.min(1, power)) : 0;
+    }
+
+    private static DcMotorImplEx motorAdapter(DcMotorEx motor) {
+        // NextFTC also looks up motors by name and casts to the concrete SDK class.
+        return mock(DcMotorImplEx.class, withSettings().stubOnly().defaultAnswer(delegatesTo(motor)));
+    }
+
+    private static void configurePowerFloat(DcMotorImplEx adapter) {
+        doAnswer(call -> {
+            adapter.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+            adapter.setPower(0);
+            return null;
+        }).when(adapter).setPowerFloat();
+        doAnswer(call -> adapter.getZeroPowerBehavior() == DcMotor.ZeroPowerBehavior.FLOAT && adapter.getPower() == 0)
+                .when(adapter).getPowerFloat();
     }
 
     private ServoImplEx servo() {
@@ -597,6 +675,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     }
 
     private FeedAction feedAction(double intakeTravel, double transferTravel, boolean gateOpen) {
+        if (!intake.isMotorEnabled() || !transfer.isMotorEnabled()) return FeedAction.NONE;
         if (Math.abs(intake.getPower()) <= 0.2 || Math.abs(transfer.getPower()) <= 0.2) {
             return FeedAction.NONE;
         }

@@ -124,6 +124,42 @@ public final class SimBiobuzzHardwareTest {
         assertTrue(hardware.drive.getPosition().x > start.x + 1.0);
     }
 
+    @Test public void disconnectedDriveMotorKeepsItsSdkCommandAndTransferEncoder() {
+        String property = "biobuzz.simDisconnectedDriveMotors";
+        String previous = System.setProperty(property, "LFMotor");
+        SimBiobuzzHardware hardware;
+        try {
+            hardware = new SimBiobuzzHardware();
+        } finally {
+            if (previous == null) System.clearProperty(property);
+            else System.setProperty(property, previous);
+        }
+        driveForward(hardware, Direction.REVERSE, 1);
+        DcMotorEx leftFront = hardware.get(DcMotorEx.class, "LFMotor");
+        leftFront.setMotorDisable();
+        leftFront.setMotorEnable();
+        leftFront.setPower(0.95);
+        assertTrue(leftFront.isMotorEnabled());
+        assertEquals(0.95, leftFront.getPower(), 0);
+        hardware.intake.setPower(-1);
+        hardware.transfer.setPower(-1);
+        hardware.advancePhysics(0.85);
+        hardware.pinpoint.update();
+
+        double heading = hardware.drive.getPosition().theta;
+        assertTrue("The chassis should turn when the left front motor has no drive effort", heading > 0.1);
+        assertEquals(heading, hardware.pinpoint.getHeading(UnnormalizedAngleUnit.RADIANS), 1e-6);
+        assertTrue("The separate transfer encoder should still count", leftFront.getCurrentPosition() != 0);
+
+        hardware.resetAt(1_000_000_000L);
+        hardware.prepareOpModeAt(true, 1_000_000_000L);
+        double angleAtInit = hardware.drive.getPosition().theta;
+        driveForward(hardware, Direction.REVERSE, 1);
+        hardware.advancePhysics(0.85);
+        assertTrue("Preparing a new Auto should preserve the disconnection",
+                hardware.drive.getPosition().theta - angleAtInit > 0.1);
+    }
+
     @Test public void newPowerCommandReenablesADisabledWheelOrRoller() {
         SimBiobuzzHardware hardware = new SimBiobuzzHardware(13.0);
         for (String name : new String[] {"LFMotor", "TransferMotor"}) {
@@ -1128,14 +1164,14 @@ public final class SimBiobuzzHardwareTest {
     }
 
     private static void driveForward(SimBiobuzzHardware hardware, Direction frontLeft) {
-        setWheel(hardware, "LFMotor", frontLeft);
-        setWheel(hardware, "RFMotor", Direction.FORWARD);
-        setWheel(hardware, "LBMotor", Direction.REVERSE);
-        setWheel(hardware, "RBMotor", Direction.FORWARD);
+        driveForward(hardware, frontLeft, 0.5);
     }
 
-    private static void setWheel(SimBiobuzzHardware hardware, String name, Direction direction) {
-        setWheel(hardware, name, direction, 0.5);
+    private static void driveForward(SimBiobuzzHardware hardware, Direction frontLeft, double power) {
+        setWheel(hardware, "LFMotor", frontLeft, power);
+        setWheel(hardware, "RFMotor", Direction.FORWARD, power);
+        setWheel(hardware, "LBMotor", Direction.REVERSE, power);
+        setWheel(hardware, "RBMotor", Direction.FORWARD, power);
     }
 
     private static void setWheel(SimBiobuzzHardware hardware, String name, Direction direction, double power) {

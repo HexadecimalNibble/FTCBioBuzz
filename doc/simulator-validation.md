@@ -148,6 +148,19 @@ passages. `STOP_AND_RESET_ENCODER` zeros the reading and removes drive
 effort while subsequent passages continue to count. The drivetrain
 controller model covers open-loop drive and encoder reset. The transfer
 counter model provides position, and chassis feedback comes from Pinpoint.
+Use `-PsimDisconnectedDriveMotors=LFMotor` in an interactive run to
+simulate disconnected motor leads. The hub still accepts power and enable
+commands, while that wheel contributes no motor effort. The left-front
+port's separate transfer encoder continues to report ball passages.
+Pinpoint reports the resulting chassis motion. The fault persists when
+switching OpModes and appears under `Biobuzz/Disconnected drive motors`
+in AdvantageScope. Use comma-separated hardware configuration names for
+multiple motors.
+
+```powershell
+.\gradlew.bat :TeamCode:testDebugUnitTest --tests "*Simulate.driverStation" -PinteractiveSim -PsimDisconnectedDriveMotors=LFMotor
+```
+
 The intake sensor uses the FTC digital-channel wrapper. In INPUT mode it
 reads the simulated full-magazine signal. OUTPUT mode starts low and returns
 the output bit, and user OpMode INIT restores INPUT mode.

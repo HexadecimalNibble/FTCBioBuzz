@@ -46,6 +46,7 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.DoubleSupplier;
@@ -94,7 +95,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
     private final SimVoltageSensor battery;
     private final LongSupplier nanoTime;
     private final double flywheelShotDropRpm;
-    private final List<Wheel> wheels = new ArrayList<>();
+    private final Map<String, Wheel> wheels = new LinkedHashMap<>();
     private final List<Runnable> stopMechanismMotors = new ArrayList<>();
     private Long lastUpdateNanos;
     private Long disabledSinceNanos;
@@ -134,6 +135,17 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         this(Double.parseDouble(System.getProperty("biobuzz.simBatteryVoltage", "13.0")),
                 configuredShotDrop());
         configureBlockerTravel();
+        String disconnected = System.getProperty("biobuzz.simDisconnectedDriveMotors", "").trim();
+        if (!disconnected.isEmpty()) {
+            for (String name : disconnected.split(",", -1)) {
+                Wheel wheel = wheels.get(name.trim());
+                if (wheel == null) {
+                    throw new IllegalArgumentException("Unknown disconnected drive motor: " + name + ". Use " + wheels.keySet());
+                }
+                wheel.connected = false;
+                wheel.applyOutputs();
+            }
+        }
     }
 
     SimBiobuzzHardware(double voltage) {
@@ -281,7 +293,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             // A new autonomous scenario will place the robot at its selected start.
             MotionVector fieldPose = drive.getPosition();
             drive.reset();
-            for (Wheel wheel : wheels) {
+            for (Wheel wheel : wheels.values()) {
                 wheel.clearCommand();
                 wheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
             }
@@ -298,6 +310,8 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         movingHiveHits.clear();
         droppedPhysicsSeconds = 0;
         physicsElapsedSeconds = 0;
+        Logger.recordOutput("Biobuzz/Disconnected drive motors", wheels.entrySet().stream()
+                .filter(entry -> !entry.getValue().connected).map(Map.Entry::getKey).toArray(String[]::new));
     }
 
     @Override public void reset() {
@@ -306,7 +320,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
 
     void resetAt(long now) {
         // Reset controls without clearing position, momentum, or encoder travel.
-        for (Wheel wheel : wheels) wheel.clearCommand();
+        for (Wheel wheel : wheels.values()) wheel.clearCommand();
         for (Runnable stop : stopMechanismMotors) stop.run();
         servoHub.pwmDisable();
         controlHubServos.pwmDisable();
@@ -541,7 +555,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         wheel.sdk = new DcMotorImplEx(controller, port, DcMotorSimple.Direction.FORWARD, wheel.motorType) {
             @Override public String getDeviceName() { return physical.getDeviceName(); }
         };
-        wheels.add(wheel);
+        wheels.put(name, wheel);
         register(name, wheel.sdk);
     }
 
@@ -555,6 +569,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
         DcMotor.RunMode mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER;
         DcMotor.ZeroPowerBehavior zeroPowerBehavior = DcMotor.ZeroPowerBehavior.FLOAT;
         boolean enabled = true;
+        boolean connected = true;
         double commandedPower;
         int encoderZero;
 
@@ -581,8 +596,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
 
         void setEnabled(boolean enabled) {
             this.enabled = enabled;
-            applyPower();
-            physical.setZeroPowerBehavior(enabled ? zeroPowerBehavior : DcMotor.ZeroPowerBehavior.FLOAT);
+            applyOutputs();
         }
 
         void setMode(DcMotor.RunMode next) {
@@ -591,7 +605,7 @@ final class SimBiobuzzHardware extends SimHardwareMap {
                 encoderZero = encoderPosition.getAsInt();
                 mode = next;
                 lastPower.setValue(commandedPower);
-                applyPower();
+                applyOutputs();
             } else if (next == DcMotor.RunMode.RUN_WITHOUT_ENCODER) {
                 mode = next;
                 setEnabled(true);
@@ -602,21 +616,23 @@ final class SimBiobuzzHardware extends SimHardwareMap {
             return encoderPosition.getAsInt() - encoderZero;
         }
 
-        void applyPower() {
-            physical.setPower(enabled && mode != DcMotor.RunMode.STOP_AND_RESET_ENCODER
+        void applyOutputs() {
+            boolean outputAvailable = enabled && connected;
+            physical.setPower(outputAvailable && mode != DcMotor.RunMode.STOP_AND_RESET_ENCODER
                     ? commandedPower * mountingSign : 0);
+            physical.setZeroPowerBehavior(outputAvailable ? zeroPowerBehavior : DcMotor.ZeroPowerBehavior.FLOAT);
         }
 
         void setZeroPowerBehavior(DcMotor.ZeroPowerBehavior behavior) {
             if (behavior == DcMotor.ZeroPowerBehavior.UNKNOWN) return;
             zeroPowerBehavior = behavior;
-            if (enabled) physical.setZeroPowerBehavior(behavior);
+            applyOutputs();
         }
 
         void clearCommand() {
             commandedPower = 0;
             lastPower.invalidate();
-            physical.setPower(0);
+            applyOutputs();
             sdk.setDirection(DcMotorSimple.Direction.FORWARD);
         }
     }

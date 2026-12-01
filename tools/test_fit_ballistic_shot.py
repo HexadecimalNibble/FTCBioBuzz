@@ -16,6 +16,7 @@ class FitBallisticShotTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.calibration = Path(directory.name) / "calibration.csv"
         self.validation = Path(directory.name) / "validation.csv"
+        self.trace = Path(directory.name) / "MovingShot_test.csv"
 
     def write_shot(self, path, *, origin=12, late_error=0, first_time=0):
         with path.open("w", encoding="utf-8", newline="") as stream:
@@ -33,15 +34,29 @@ class FitBallisticShotTest(unittest.TestCase):
             text=True, capture_output=True, check=False,
         )
 
-    def write_moving_shot(self, *, lateral_error=0):
+    def write_moving_shot(self, *, lateral_error=0, vx=22, vy=74):
         with self.validation.open("w", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream)
             writer.writerow(("time_seconds", "field_x_inches", "field_y_inches", "height_inches"))
             for frame in range(12):
                 time = frame * 0.08
                 height = 20 + 180 * time - (9.80665 / 0.0254) * time**2 / 2
-                x = 43 + 22 * time + (lateral_error if frame >= 8 else 0)
-                writer.writerow((time, x, 51 + 74 * time, height))
+                x = 43 + vx * time + (lateral_error if frame >= 8 else 0)
+                writer.writerow((time, x, 51 + vy * time, height))
+
+    def write_trace(self, *, last_time=1.03125, last_pose=1, last_rpm=4000):
+        with self.trace.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(("time_seconds", "pose_usable", "field_x_inches", "field_y_inches",
+                             "chassis_heading_degrees", "field_vx_inches_per_second",
+                             "field_vy_inches_per_second", "chassis_omega_radians_per_second",
+                             "turret_bearing_degrees", "flywheel_rpm", "feed_command_active"))
+            writer.writerow((1, 1, 43, 51, 0, 28, -18, 1.5, 179, 3500, 1))
+            writer.writerow((last_time, last_pose, 44, 50, 1, 32, -22, 2.5, -179, last_rpm, 1))
+
+    def trace_options(self, release="1.015625"):
+        return ("--check-moving", str(self.validation), "--moving-trace", str(self.trace),
+                "--moving-release-time", release, "--max-trace-gap", "0.04", "--moving-pivot-offset", "-3", "4")
 
     def moving_options(self):
         return ("--check-moving", str(self.validation), "--moving-rpm", "3750",
@@ -66,6 +81,43 @@ class FitBallisticShotTest(unittest.TestCase):
         self.assertIn("Observed crossing | 0.803 s | field x=63.669 in, y=110.432 in", result.stdout)
         self.assertIn("Crossing error | 2.992 in horizontally | 0.357 ms", result.stdout)
         self.assertNotIn("-PsimBallisticShot=", result.stdout)
+
+    def test_moving_validation_interpolates_the_teleop_trace_across_bearing_wrap(self):
+        self.write_shot(self.calibration)
+        self.write_moving_shot(vx=-78, vy=-26)
+        self.write_trace()
+        result = self.run_fitter(*self.trace_options())
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("Teleop feedback | release 1.015625 s | sample gap 31.250 ms", result.stdout)
+        self.assertIn("Independent moving shot | 12 samples | position RMSE 0.000 in", result.stdout)
+
+    def test_moving_trace_rejects_bad_feedback_near_release(self):
+        self.write_shot(self.calibration)
+        self.write_moving_shot(vx=-78, vy=-26)
+        for settings, message in (
+            ({"last_pose": 0}, "no usable pose"),
+            ({"last_rpm": ""}, "missing usable flywheel or aiming feedback"),
+            ({"last_rpm": "NaN"}, "finite feedback and positive RPM"),
+            ({"last_time": 1.125}, "exceeds --max-trace-gap"),
+            ({"last_time": 1}, "strictly increasing"),
+        ):
+            with self.subTest(settings=settings):
+                self.write_trace(**settings)
+                result = self.run_fitter(*self.trace_options())
+                self.assertEqual(2, result.returncode)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn("-PsimBallisticShot=", result.stdout)
+
+    def test_moving_trace_rejects_extrapolation_and_mixed_feedback_sources(self):
+        self.write_shot(self.calibration)
+        self.write_moving_shot(vx=-78, vy=-26)
+        self.write_trace()
+        result = self.run_fitter(*self.trace_options(release="2"))
+        self.assertEqual(2, result.returncode)
+        self.assertIn("outside the Teleop trace", result.stderr)
+        result = self.run_fitter(*self.trace_options(), "--moving-rpm", "3750")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("either a Teleop trace or manual RPM", result.stderr)
 
     def test_recovers_known_launch_calibration_using_withheld_frames(self):
         self.write_shot(self.calibration)

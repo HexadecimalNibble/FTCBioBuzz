@@ -376,11 +376,27 @@ resolved in field X and Y at release.
 The simulator's numbered release records carry the corresponding model
 values. The real run needs independent release measurements.
 
+Use the Teleop trace to supply RPM, bearing, and chassis velocity at the
+filmed release. Enter the elapsed Teleop time that corresponds to frame
+zero in the ball trajectory CSV. The tool interpolates
+between the adjacent valid samples, including across a heading wrap.
+It rejects missing feedback, unusable pose, and intervals larger than
+`--max-trace-gap`. Choose that limit in seconds based on the capture
+rate and how much the robot's motion changes near release.
+
+```powershell
+python tools\fit-ballistic-shot.py stationary.csv --check-moving moving.csv --rpm 3000 --opening-height 40 --max-rmse 1 --max-error 2 --moving-trace MovingShot_example.csv --moving-release-time 1.015625 --max-trace-gap 0.04 --moving-pivot-offset -3 4
+```
+
+The trace uses the controller's estimate of bearing and motion. Check
+those against independent measurements when testing sensor accuracy.
+With independently measured release inputs, pass them directly.
+
 ```powershell
 python tools\fit-ballistic-shot.py stationary.csv --check-moving moving.csv --rpm 3000 --moving-rpm 3750 --opening-height 40 --max-rmse 1 --max-error 2 --moving-bearing 90 --moving-chassis-velocity 30 -20 2 --moving-pivot-offset -3 4
 ```
 
-The example uses synthetic inputs. The stationary fit predicts the moving
+The examples use synthetic inputs. The stationary fit predicts the moving
 shot without fitting any of its frames. It starts at the measured
 horizontal release point, scales horizontal and vertical launch speed by
 the RPM ratio, and adds chassis translation and the turret pivot's

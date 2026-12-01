@@ -5,11 +5,14 @@ import csv
 import math
 import os
 import statistics
+from bisect import bisect_left
 from dataclasses import dataclass
 
 GRAVITY = 9.80665 / 0.0254
 STATIONARY_AXES = ("forward_inches",)
 MOVING_AXES = ("field_x_inches", "field_y_inches")
+TRACE_FEEDBACK = ("flywheel_rpm", "turret_bearing_degrees", "field_vx_inches_per_second",
+                  "field_vy_inches_per_second", "chassis_omega_radians_per_second")
 
 
 @dataclass(frozen=True)
@@ -17,6 +20,14 @@ class Sample:
     time: float
     horizontal: tuple
     height: float
+
+
+@dataclass(frozen=True)
+class MovingRelease:
+    rpm: float
+    bearing: float
+    chassis_velocity: tuple
+    pivot_offset: tuple
 
 
 @dataclass(frozen=True)
@@ -55,6 +66,82 @@ def read_samples(path, horizontal_axes=STATIONARY_AXES):
     return samples
 
 
+def trace_feedback_at(path, release_time, max_gap):
+    times, rows = [], []
+    columns = ("time_seconds", "pose_usable", *TRACE_FEEDBACK)
+    with open(path, newline="", encoding="utf-8-sig") as source:
+        reader = csv.DictReader(source)
+        if not set(columns).issubset(reader.fieldnames or ()):
+            raise ValueError(f"{path}: expected trace columns {', '.join(columns)}")
+        for line, row in enumerate(reader, 2):
+            try:
+                time = float(row["time_seconds"])
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"{path}:{line}: trace time is missing or invalid.") from error
+            if not math.isfinite(time) or time < 0 or (times and time <= times[-1]):
+                raise ValueError(f"{path}:{line}: trace times must be finite, nonnegative, and strictly increasing.")
+            times.append(time)
+            rows.append((line, row))
+
+    def feedback(index):
+        line, row = rows[index]
+        if row["pose_usable"] != "1":
+            raise ValueError(f"{path}:{line}: release sample has no usable pose.")
+        try:
+            values = tuple(float(row[column]) for column in TRACE_FEEDBACK)
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"{path}:{line}: release sample is missing usable flywheel or aiming feedback.") from error
+        if values[0] <= 0 or not all(map(math.isfinite, values)):
+            raise ValueError(f"{path}:{line}: release sample requires finite feedback and positive RPM.")
+        return values
+
+    after = bisect_left(times, release_time)
+    if after < len(times) and times[after] == release_time:
+        return feedback(after), 0.0
+    if after == 0 or after == len(times):
+        raise ValueError("The release time is outside the Teleop trace. Extrapolation is unavailable.")
+    before = after - 1
+    gap = times[after] - times[before]
+    if gap > max_gap:
+        raise ValueError(f"The release sample gap ({gap:.6g} s) exceeds --max-trace-gap ({max_gap:.6g} s).")
+    fraction = (release_time - times[before]) / gap
+    rpm, bearing, *velocity = feedback(before)
+    next_rpm, next_bearing, *next_velocity = feedback(after)
+    # Bearings in the CSV wrap at ±180 degrees.
+    bearing += fraction * math.remainder(next_bearing - bearing, 360)
+    return (rpm + fraction * (next_rpm - rpm), bearing,
+            *(a + fraction * (b - a) for a, b in zip(velocity, next_velocity))), gap
+
+
+def resolve_moving_release(args):
+    manual = (args.moving_rpm, args.moving_bearing, args.moving_chassis_velocity)
+    trace = (args.moving_trace, args.moving_release_time, args.max_trace_gap)
+    if not args.check_moving:
+        if any(value is not None for value in (*manual, *trace, args.moving_pivot_offset)):
+            raise ValueError("Moving release inputs require --check-moving.")
+        return None, None
+    if args.moving_pivot_offset is None:
+        raise ValueError("--check-moving requires the measured --moving-pivot-offset.")
+
+    trace_gap = None
+    if any(value is not None for value in trace):
+        if any(value is not None for value in manual):
+            raise ValueError("Specify either a Teleop trace or manual RPM, bearing, and chassis velocity.")
+        if any(value is None for value in trace):
+            raise ValueError("Trace mode requires --moving-trace, --moving-release-time, and --max-trace-gap.")
+        if (not all(map(math.isfinite, trace[1:])) or args.moving_release_time < 0 or args.max_trace_gap <= 0):
+            raise ValueError("Trace release time must be nonnegative and the maximum gap positive. Both must be finite.")
+        values, trace_gap = trace_feedback_at(*trace)
+        rpm, bearing, *velocity = values
+    else:
+        if any(value is None for value in manual):
+            raise ValueError("--check-moving requires RPM, bearing, and chassis velocity or a Teleop trace.")
+        rpm, bearing, velocity = manual
+    if rpm <= 0 or not all(map(math.isfinite, (rpm, bearing, *velocity, *args.moving_pivot_offset))):
+        raise ValueError("Moving release inputs must be finite and RPM positive.")
+    return MovingRelease(rpm, bearing, tuple(velocity), tuple(args.moving_pivot_offset)), trace_gap
+
+
 def fit_line(times, values):
     mean_time = statistics.fmean(times)
     mean_value = statistics.fmean(values)
@@ -90,10 +177,10 @@ def compare(trajectory, samples, origin, horizontal_velocity, speed_scale):
     return math.sqrt(statistics.fmean(error**2 for error in errors)), max(errors)
 
 
-def moving_ball_velocity(trajectory, args, speed_scale):
-    vx, vy, omega = args.moving_chassis_velocity
-    dx, dy = args.moving_pivot_offset
-    bearing = math.radians(args.moving_bearing)
+def moving_ball_velocity(trajectory, release, speed_scale):
+    vx, vy, omega = release.chassis_velocity
+    dx, dy = release.pivot_offset
+    bearing = math.radians(release.bearing)
     launch_speed = trajectory.horizontal_speed * speed_scale
     # The pivot inherits chassis translation and tangential velocity from the turn.
     return (vx - omega * dy + launch_speed * math.cos(bearing),
@@ -136,6 +223,9 @@ def main():
                         help="Chassis-center field velocity at release in inches/second and radians/second")
     parser.add_argument("--moving-pivot-offset", nargs=2, type=float, metavar=("DX", "DY"),
                         help="Field-frame vector from chassis center to turret pivot at release, in inches")
+    parser.add_argument("--moving-trace", help="Biobuzz Teleop MovingShot CSV for the independent shot")
+    parser.add_argument("--moving-release-time", type=float, help="Filmed release on the Teleop trace clock in seconds")
+    parser.add_argument("--max-trace-gap", type=float, help="Largest allowed gap between release samples in seconds")
     parser.add_argument("--rpm", required=True, type=float, help="Flywheel RPM at release")
     parser.add_argument("--opening-height", required=True, type=float, help="Cell opening height in inches")
     parser.add_argument("--max-rmse", required=True, type=float, help="Maximum validation position RMSE in inches")
@@ -146,18 +236,9 @@ def main():
         parser.error("RPM and opening height must be positive and finite.")
     if not all(math.isfinite(value) and value >= 0 for value in (args.max_rmse, args.max_error)):
         parser.error("Validation limits must be finite and nonnegative.")
-    moving_options = (args.moving_rpm, args.moving_bearing, args.moving_chassis_velocity, args.moving_pivot_offset)
-    if args.check_moving:
-        if any(option is None for option in moving_options):
-            parser.error("--check-moving requires RPM, launch bearing, chassis velocity, and pivot offset at release.")
-        if (args.moving_rpm <= 0
-                or not all(map(math.isfinite, (args.moving_rpm, args.moving_bearing,
-                                               *args.moving_chassis_velocity, *args.moving_pivot_offset)))):
-            parser.error("Moving release inputs must be finite and the moving RPM must be positive.")
-    elif any(option is not None for option in moving_options):
-        parser.error("Moving release inputs require --check-moving.")
 
     try:
+        release, trace_gap = resolve_moving_release(args)
         samples = read_samples(args.shot_csv)
         if len(samples) < 6:
             raise ValueError("Provide at least six in-flight frames, including the release frame.")
@@ -177,9 +258,9 @@ def main():
             held_out = samples[fit_count:]
             origin = (trajectory.origin,)
             label = "Withheld frames"
-        speed_scale = args.moving_rpm / args.rpm if args.check_moving else 1.0
-        horizontal_velocity = (moving_ball_velocity(trajectory, args, speed_scale)
-                               if args.check_moving else (trajectory.horizontal_speed,))
+        speed_scale = release.rpm / args.rpm if release else 1.0
+        horizontal_velocity = (moving_ball_velocity(trajectory, release, speed_scale)
+                               if release else (trajectory.horizontal_speed,))
         if speed_scale <= 0 or not all(map(math.isfinite, (speed_scale, *horizontal_velocity))):
             raise ValueError("The predicted release velocity is outside the numeric range.")
         rmse, peak = compare(trajectory, held_out, origin, horizontal_velocity, speed_scale)
@@ -189,6 +270,9 @@ def main():
     except (OSError, TypeError, ValueError, OverflowError) as error:
         parser.error(str(error))
 
+    if trace_gap is not None:
+        print(f"Teleop feedback | release {args.moving_release_time:.6f} s | sample gap {trace_gap * 1000:.3f} ms"
+              f" | RPM {release.rpm:.1f} | bearing {release.bearing:.3f} deg")
     print(f"{label} | {len(held_out)} samples | position RMSE {rmse:.3f} in | peak {peak:.3f} in")
     failed = rmse > args.max_rmse or peak > args.max_error
     if failed and not args.check_moving:

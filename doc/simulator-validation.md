@@ -388,6 +388,15 @@ rate and how much the robot's motion changes near release.
 python tools\fit-ballistic-shot.py stationary.csv --check-moving moving.csv --rpm 3000 --opening-height 40 --max-rmse 1 --max-error 2 --moving-trace MovingShot_example.csv --moving-release-time 1.015625 --max-trace-gap 0.04 --moving-pivot-offset -3 4
 ```
 
+Add `--release-time-uncertainty 0.005` if the clock alignment is uncertain
+by up to 5 ms on either side of the selected release time. The tool
+requires usable trace coverage across the whole interval and checks
+conservative trajectory error bounds, including bearing changes between
+samples. The filmed release point and measured field-frame pivot offset
+stay fixed while the trace inputs vary. The crossing report uses the
+selected release time. A calibration is emitted only when the position
+error limits hold across the interval.
+
 The trace uses the controller's estimate of bearing and motion. Check
 those against independent measurements when testing sensor accuracy.
 With independently measured release inputs, pass them directly.

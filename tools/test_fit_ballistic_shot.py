@@ -44,15 +44,17 @@ class FitBallisticShotTest(unittest.TestCase):
                 x = 43 + vx * time + (lateral_error if frame >= 8 else 0)
                 writer.writerow((time, x, 51 + vy * time, height))
 
-    def write_trace(self, *, last_time=1.03125, last_pose=1, last_rpm=4000):
+    def write_trace(self, *, last_time=1.03125, last_pose=1, last_rpm=4000, samples=None):
         with self.trace.open("w", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream)
             writer.writerow(("time_seconds", "pose_usable", "field_x_inches", "field_y_inches",
                              "chassis_heading_degrees", "field_vx_inches_per_second",
                              "field_vy_inches_per_second", "chassis_omega_radians_per_second",
                              "turret_bearing_degrees", "flywheel_rpm", "feed_command_active"))
-            writer.writerow((1, 1, 43, 51, 0, 28, -18, 1.5, 179, 3500, 1))
-            writer.writerow((last_time, last_pose, 44, 50, 1, 32, -22, 2.5, -179, last_rpm, 1))
+            if samples is None:
+                samples = ((1, 1, 28, -18, 1.5, 179, 3500), (last_time, last_pose, 32, -22, 2.5, -179, last_rpm))
+            for time, usable, vx, vy, omega, bearing, rpm in samples:
+                writer.writerow((time, usable, 43, 51, 0, vx, vy, omega, bearing, rpm, 1))
 
     def trace_options(self, release="1.015625"):
         return ("--check-moving", str(self.validation), "--moving-trace", str(self.trace),
@@ -90,6 +92,49 @@ class FitBallisticShotTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("Teleop feedback | release 1.015625 s | sample gap 31.250 ms", result.stdout)
         self.assertIn("Independent moving shot | 12 samples | position RMSE 0.000 in", result.stdout)
+
+    def test_moving_validation_requires_fit_across_release_time_uncertainty(self):
+        self.write_shot(self.calibration)
+        self.write_moving_shot(vx=-78, vy=-26)
+        self.write_trace()
+        result = self.run_fitter(*self.trace_options(), "--release-time-uncertainty", "0.015625")
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("Independent moving shot | 12 samples | position RMSE 0.000 in", result.stdout)
+        self.assertIn("Release-time uncertainty | 1.000000 to 1.031250 s", result.stdout)
+        self.assertNotIn("-PsimBallisticShot=", result.stdout)
+
+    def test_release_time_uncertainty_accepts_stable_feedback_and_rejects_missing_coverage(self):
+        self.write_shot(self.calibration)
+        self.write_moving_shot(vx=-78, vy=-26)
+        self.write_trace(samples=((1, 1, 30, -20, 2, 180, 3750), (1.03125, 1, 30, -20, 2, -180, 3750)))
+        result = self.run_fitter(*self.trace_options(), "--release-time-uncertainty", "0.015625")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("RMSE bound 0.000 in | peak bound 0.000 in", result.stdout)
+        result = self.run_fitter(*self.trace_options(), "--release-time-uncertainty", "0.02")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("uncertainty interval must lie inside", result.stderr)
+        self.write_trace(samples=((1, 1, 30, -20, 2, 180, 3750),
+                                  (1.015625, 1, 30, -20, 2, 180, 3750),
+                                  (1.0234375, 1, 30, -20, 2, 180, ""),
+                                  (1.03125, 1, 30, -20, 2, 180, 3750)))
+        result = self.run_fitter(*self.trace_options(), "--release-time-uncertainty", "0.015625")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("missing usable flywheel or aiming feedback", result.stderr)
+
+    def test_release_time_uncertainty_covers_the_turn_between_sampled_bearings(self):
+        self.write_shot(self.calibration)
+        self.write_moving_shot(vx=-28, vy=-26)
+        self.write_trace(samples=((1, 1, 30, -20, 2, -60, 3750),
+                                  (1.015625, 1, 30, -20, 2, -60, 3750),
+                                  (1.03125, 1, 30, -20, 2, 60, 3750)))
+        limits = ("--max-error", "125", "--max-rmse", "125")
+        for release in ("1", "1.015625", "1.03125"):
+            with self.subTest(release=release):
+                result = self.run_fitter(*self.trace_options(release=release), *limits)
+                self.assertEqual(0, result.returncode, result.stderr)
+        result = self.run_fitter(*self.trace_options(), *limits, "--release-time-uncertainty", "0.015625")
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertNotIn("-PsimBallisticShot=", result.stdout)
 
     def test_moving_trace_rejects_bad_feedback_near_release(self):
         self.write_shot(self.calibration)

@@ -36,7 +36,7 @@ class HiveDownAuto(
     }
 
   private val start = poseFactory.of(30.0, 133.0, -90.0)
-  private val park = poseFactory.of(10.0, 95.0, -90.0)
+  private val park = poseFactory.of(10.0, 120.0, -90.0)
 
 
   fun park(): Path = Paths.line(start, park)

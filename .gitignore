@@ -79,3 +79,10 @@ lint/generated/
 lint/outputs/
 lint/tmp/
 # lint/reports/
+
+# Simulator logs
+/TeamCode/sim-logs/
+
+# Cargo build output
+/native/target/
+/native/pedro-blaze/target/
